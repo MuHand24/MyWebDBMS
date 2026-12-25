@@ -4,6 +4,7 @@ const SHELL_FILES = [
   'app.css',
   'manifest.webmanifest',
   'js/app.js',
+  'js/appearance.js',
   'js/auth.js',
   'js/browse.js',
   'js/catalog.js',
@@ -14,6 +15,7 @@ const SHELL_FILES = [
   'js/drive.js',
   'js/folder-input.js',
   'js/keep.js',
+  'js/layout.js',
   'js/library.js',
   'js/links.js',
   'js/note-menu.js',
@@ -31,32 +33,34 @@ const SHELL_FILES = [
 ];
 
 // <shell-version> 由 `npm run shell:update` 產生，請勿手改。
-const SHELL_VERSION = 'b47fa46eee7ea35d';
+const SHELL_VERSION = 'd6226273a5acb6f5';
 const SHELL_HASHES = {
-  'index.html': 'fe80c11871c95ba90e7d3d28385186ccf2bbbc5c34f7955e8595d7a2ad3bf8a3',
-  'app.css': 'c94cb2cfccc73c7a57e0e7b65a9f1c83d5f808c52962b20fd3aa3ca595ddffca',
+  'index.html': 'ed3db37b513cf5db84237e741052114d2198c124b1581b933928324ca612a7ad',
+  'app.css': 'e407139421588a968e16f06d6a16d32703a3270f02ba0e15bfc777143762be43',
   'manifest.webmanifest': '65054e035e598c7f37563cefdce857de32c764520fa90696a625dd286bccf9b4',
-  'js/app.js': '2914f6516f75e20f7e21231b943645447956c5ead5f3c1176868b638a0175dd2',
+  'js/app.js': '614af6d3d0e23207bad3dc0268df407d995b9fc0cbe070e43f4beb6de0b7de13',
+  'js/appearance.js': '8c6abca1c1267bee46515bf7242346559623f23b38964c50cd5e2841cf18e405',
   'js/auth.js': '042e9fa2a8c34308923f7776b87f547fe7eec47e3f704a7e9b6e1470b29731c8',
-  'js/browse.js': 'fac23ac59fcfe3138e6777c5c13b3ec11bfcaa5131a7a1861e52f2d781ad8ba1',
+  'js/browse.js': '74f8ba956e94bea4362432dfd323b75cb5c0658e378c90f160ea835b79a29a17',
   'js/catalog.js': '4f84d86d9da5150b2c6b9e7ac41e0100b3b9ae6707fcdd90072b7052d8d3a243',
   'js/config.js': 'c9200248f6c6ee9fa19dc5dc3cb0882dcbfb11a42a86dddc6f91fda6b3a9f921',
   'js/confirm.js': 'afd1984a2e510cfa2f3c31a6ecc9e8ba68e0d236039e3533dddf08f9098f344a',
   'js/download.js': '372e2575074aa950d50b48796b4d11fdcf1db71c0224e07c6db6bee9e36da91c',
-  'js/downloads.js': '3dd2acaa1ab5faf63fcde8821e3c1e06d0949889903411fad7625165ccbcf966',
+  'js/downloads.js': '31099b7fe1a60dd9e5143ebd362c01dce1619e90c530b3130678aec81c332404',
   'js/drive.js': 'da2cc137c5ecb7d4163a492e844181480f7e63be1db5753680c1ccc48fb702d0',
   'js/folder-input.js': '93532e536bd0f455cc6eb1ed2fdb65e630b8aed3c59fc5027cf7b4c67456a07b',
   'js/keep.js': '1aa5efb404e9d31c1bd6119dd9bed5d14c62a000c71bce2e3f291a618faedfa4',
+  'js/layout.js': 'd52153f4886ffe67640ac86c5f2af2ee54eefff9ea9be2a1a38183fbcd360bb9',
   'js/library.js': 'a6ca975a055855e6c00841cc7f81d273b1d0709efb527d0f71dfe4d38fe9dc91',
   'js/links.js': 'ca63cb4d4787a1fdae147b3003e0f4a8c5c5bb1daa3fffce456963f5ddae2fff',
   'js/note-menu.js': 'f9e8a0aff4dbd3d2150e617712b4784f5dfda7b47bbdd31d5f8d004cb314ca50',
-  'js/reader.js': 'eb96c0d5eaec6e6fab0f7750e7661ac7e1539c3db0b8add3f38870449ca5a591',
+  'js/reader.js': 'ef656a48722fc70cf7793e566aa3128484926001b891cf6846eff8ea611300e0',
   'js/recent.js': 'cb0b3f9d32d5594f537cc123c502aaa2dad247d1136c64bb569ff18dbcf8c060',
   'js/space.js': '4bd1cbc27e50fb352cf9a0ce726eebc149f646a78593a0a791af59053ffc2330',
   'js/store.js': 'b98bf2059a6faf767aee717ca4cb631b34b514a6ed95e2e47806a8faaaa98cd9',
   'js/sync.js': '202bb764d35a0bf5c11217989879f5b8e3153e0ff7aa7a0ddfc86f2de591998f',
   'js/tabs.js': '41f0fe377a0bc7ffb9122923ee7048ec8f791679321d3c292a660c91a30b2156',
-  'js/toolbar.js': 'cfdbbd8b653b9fb12a655f8004d5589472f9acdcbb38aeb9db0b24801a7d8815',
+  'js/toolbar.js': '98722cc2f201858a2c15b2062733291857927a1d52bcdde8dd5eacb976af9550',
   'js/update.js': '5205bc06578f92dafa4acbedb47cf1b1a0f906d412664be23f7b49db66b93c63',
   'icons/apple-touch-icon.png': '948edbab09a6a57fae78e95ce9d641634cf23f51cdfc00b03337fa359d624b4b',
   'icons/icon-192.png': '9245be9622fe82a06297cdaee4426a8029ac711e0232276ed148e43f4b367744',
@@ -180,6 +184,7 @@ const escapeHtml = (text) => text.replace(/[&<>"']/g, (char) => `&#${char.charCo
 function errorPage(status, title, message, csp) {
   const body = '<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8">'
     + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+    + '<meta name="color-scheme" content="light dark">'
     + `<meta name="mywebdbms-error" content="${status}">`
     + '<style>body{font-family:system-ui,sans-serif;overflow-wrap:anywhere;margin:1rem}</style>'
     + `<title>${title}</title><p>${message}`;

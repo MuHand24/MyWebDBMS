@@ -1,6 +1,6 @@
 // 介面：串接設定、授權、同步與瀏覽。
 import { loadAuth } from './auth.js';
-import { clearSearch, initBrowse, refreshBrowse, showCatalog } from './browse.js';
+import { clearSearch, initBrowse, markCurrent, refreshBrowse, showCatalog } from './browse.js';
 import { RootError, scanCatalog } from './catalog.js';
 import { config } from './config.js';
 import { ask } from './confirm.js';
@@ -8,9 +8,10 @@ import { revision } from './download.js';
 import { parseFolderInput } from './folder-input.js';
 import {
   announce, errorMessage as noteError, forgetRecords, leaveDownload, loadRecords, noteState, openEntry, records,
-  recordsChanged, redownload, removeLocal, setupDownloads, size, stopDownloads,
+  recordsChanged, redownload, removeLocal, setupDownloads, size, stopDownloads, downloadShown,
 } from './downloads.js';
 import { coveredNotes, keeps, loadKeeps, setKeep } from './keep.js';
+import { setListCollapsed } from './layout.js';
 import { openMenu, setupNoteMenu } from './note-menu.js';
 import { removeAllData } from './library.js';
 import { closeReader } from './reader.js';
@@ -134,6 +135,7 @@ function showSetup() {
 }
 
 function manageSpace() {
+  setListCollapsed(false, false);
   showSetup();
   element('space').scrollIntoView();
 }
@@ -649,8 +651,31 @@ syncButton.addEventListener('click', requestSync);
 reauthButton.addEventListener('click', requestSync);
 cancelButton.addEventListener('click', cancelSync);
 retryButton.addEventListener('click', () => withToken(retryNotes));
-element('open-settings').addEventListener('click', showSetup);
-element('cancel-setup').addEventListener('click', showLibrary);
+element('open-settings').addEventListener('click', () => {
+  showSetup();
+  element('setup-title').focus();
+});
+function leaveSetup() {
+  showLibrary();
+  element('open-settings').focus();
+}
+element('cancel-setup').addEventListener('click', leaveSetup);
+// Esc 返回清單；閱讀器與對話框各自處理。搜尋框的 Esc 只清除搜尋。
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing
+    || document.querySelector('dialog[open]') || element('reader').contains(event.target)) return;
+  if (event.target === element('search')) {
+    event.preventDefault();
+    clearSearch();
+  } else if (downloadShown()) {
+    event.preventDefault();
+    element('download-back').click();
+  } else if (!element('setup').hidden && folderId) {
+    event.preventDefault();
+    leaveSetup();
+  }
+});
+element('update-later').addEventListener('click', () => element('update').classList.add('later'));
 setupDownloads({
   onChange: () => {
     refreshBrowse();
@@ -659,6 +684,7 @@ setupDownloads({
     renderSpace();
   },
   onRemote: reloadCatalog,
+  onView: markCurrent,
   syncing: () => current?.notes.activeId(),
   session: {
     token: validToken,

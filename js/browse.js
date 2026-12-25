@@ -9,6 +9,7 @@ let catalog = null;
 let path = []; // 由根資料夾之下到目前分類的 { id, name }
 let actions = null;
 let query = ''; // 搜尋字串
+let openId = null; // 閱讀中的筆記
 
 export const displayName = ({ name, type }) => (type === 'file-note' ? name.replace(/(?<=.)\.html?$/i, '') : name);
 const byName = (a, b) => collator.compare(a.label, b.label);
@@ -216,6 +217,19 @@ function renderCatalog() {
   element('empty').hidden = rows.length > 0;
 }
 
+/** 清單上標示目前開啟的筆記。 */
+function markOpen() {
+  for (const node of document.querySelectorAll('.entry.note')) {
+    if (node.dataset.id === openId) node.setAttribute('aria-current', 'true');
+    else node.removeAttribute('aria-current');
+  }
+}
+
+export function markCurrent(id) {
+  openId = id;
+  markOpen();
+}
+
 /** 重畫會換掉按鈕，鍵盤與螢幕報讀的焦點要接回同一顆。 */
 function render() {
   if (!actions) return;
@@ -227,6 +241,7 @@ function render() {
   if (query) element('device').hidden = true;
   renderRecent();
   renderResults();
+  markOpen();
   if (!key?.[2]) return;
   [...element(key[0]).querySelectorAll('button')]
     .find((node) => node.className === key[1] && node.dataset.id === key[2])

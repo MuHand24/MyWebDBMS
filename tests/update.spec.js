@@ -207,3 +207,43 @@ test('upgrading from the deployed download release keeps downloaded notes', asyn
     await expect(offline.locator('#reader-bar')).toBeVisible();
   });
 });
+
+const BEFORE_LAYOUT = '752420b'; // 已部署的「離線保留與批次同步」
+
+test('upgrading to the responsive layout keeps notes, keep marks, settings and position', async ({ playwright, browserName, site, google }) => {
+  const long = '<!DOCTYPE html><meta charset="utf-8"><h1>旅行</h1><div style="height:3000px"></div>';
+  google.change('trip', { content: long });
+  await persistent({ playwright, browserName }, async (launch) => {
+    site.revision = BEFORE_LAYOUT;
+    const old = await launch();
+    await synced(old, site);
+    await old.locator('#entries li').filter({ hasText: '旅行 清單' }).locator('.keep').click();
+    await openNote(old, '旅行 清單');
+    const root = old.frameLocator('#reader iframe').locator(':root');
+    await expect(noteHeading(old)).toHaveText('旅行');
+    await root.evaluate(() => window.scrollTo(0, 900));
+    await old.locator('#reader-back').press('Enter');
+    const [oldShell] = await shells(old);
+
+    site.revision = null;
+    const page = await launch();
+    await page.goto(site.url);
+    await expect(banner(page)).toBeVisible();
+    await Promise.all([page.waitForEvent('load'), reload(page).click()]);
+    await expect.poll(() => shells(page)).toEqual([`shell-${await version(site)}`]);
+    expect(await shells(page)).not.toContain(oldShell);
+
+    await site.stop();
+    await google.stop();
+    const offline = await launch();
+    await offline.goto(site.url);
+    const item = offline.locator('#entries li').filter({ hasText: '旅行 清單' });
+    await expect(item.locator('.state')).toHaveText('已下載');
+    await expect(item.locator('.keep')).toHaveAttribute('aria-pressed', 'true');
+    await openNote(offline, '旅行 清單');
+    await expect.poll(() => offline.frameLocator('#reader iframe').locator(':root').evaluate(() => window.scrollY)).toBe(900);
+    await offline.locator('#reader-back').press('Enter');
+    await offline.getByRole('button', { name: '設定' }).click();
+    await expect(folderField(offline)).toHaveValue(FAKE_ROOT_ID);
+  });
+});

@@ -149,12 +149,12 @@ test('keyboard focus shows the toolbar and reduced motion removes the animation'
   await expect(frame(page)).toHaveCount(0);
 });
 
-// 瀏覽器無法模擬瀏海，只能確認版面用了安全區域；實際效果需在 iPhone 驗證。
+// 瀏覽器無法模擬瀏海，實際量測在 layout.spec.js 以覆寫變數進行；這裡確認變數取自系統。
 test('the reader is laid out inside the safe areas', async ({ page, site }) => {
   await page.goto(site.url);
   const rule = await page.evaluate(() => [...document.styleSheets[0].cssRules]
-    .find((item) => item.selectorText === '#reader').cssText);
-  for (const side of ['top', 'right', 'bottom', 'left']) expect(rule).toContain(`env(safe-area-inset-${side})`);
+    .find((item) => item.selectorText === ':root').cssText);
+  for (const side of ['top', 'right', 'bottom', 'left']) expect(rule).toContain(`env(safe-area-inset-${side}`);
   expect(await page.locator('meta[name=viewport]').getAttribute('content')).toContain('viewport-fit=cover');
 });
 

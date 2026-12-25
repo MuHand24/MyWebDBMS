@@ -8,7 +8,9 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="MyWebDBMS">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="theme-color" content="#ffffff">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
   <title>MyWebDBMS</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -18,10 +20,13 @@
 </head>
 <body>
   <main id="home">
-    <h1>MyWebDBMS</h1>
+    <header class="masthead">
+      <h1>MyWebDBMS</h1>
+      <button id="list-collapse" type="button">收合清單</button>
+    </header>
 
     <section id="setup" hidden>
-      <h2 id="setup-title">首次設定</h2>
+      <h2 id="setup-title" tabindex="-1">首次設定</h2>
       <p>貼上 Google Drive 筆記根資料夾的連結或 ID。它只保存在這台裝置上。</p>
       <label for="folder-input">筆記根資料夾連結或 ID</label>
       <input id="folder-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
@@ -117,11 +122,18 @@
     <p id="auth-status" role="status"></p>
   </main>
 
+  <div id="placeholder">
+    <p>從清單選一份筆記開始閱讀。</p>
+    <button id="list-expand" type="button">顯示清單</button>
+  </div>
+
   <div id="reader" hidden>
     <div id="reader-stage">
+      <div id="safe-probe" aria-hidden="true"></div>
       <header id="reader-bar">
         <div class="bar-row">
           <button id="reader-back" type="button">返回</button>
+          <button id="reader-list" type="button" aria-controls="home">清單</button>
           <span id="reader-title"></span>
           <button id="reader-sync" type="button">同步</button>
         </div>
@@ -167,6 +179,7 @@
   <div id="update" role="status" hidden>
     <span>有新版本</span>
     <button id="reload" type="button">重新載入</button>
+    <button id="update-later" type="button">稍後</button>
   </div>
 </body>
 </html>

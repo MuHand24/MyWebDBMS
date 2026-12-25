@@ -4,8 +4,8 @@ import { createDownload, NoteError, revision } from './download.js';
 import { forgetKeeps, loadKeeps, setKeep } from './keep.js';
 import { cleanUp, deletedKey, holdVersion, isStored } from './library.js';
 import {
-  cancelOpen, noteDeleted, openNote, positionKey, readingNote, rememberList, restoreList, setupReader, showUpdate,
-  versionChanged,
+  cancelOpen, focusEntry, focusNote, noteDeleted, openNote, positionKey, readingNote, rememberList, restoreList,
+  setupReader, showUpdate, versionChanged,
 } from './reader.js';
 import { addRecent, forgetRecent, loadRecent } from './recent.js';
 import { deleteNote, deleteSetting, getNote, getNotes, removeNote, setSetting } from './store.js';
@@ -27,11 +27,7 @@ let syncing = () => undefined; // 批次同步正在處理的筆記
 
 export function setupDownloads(options) {
   ({ session, onChange, syncing } = options);
-  element('download-back').addEventListener('click', () => {
-    leaveDownload();
-    element('library').hidden = false;
-    restoreList();
-  });
+  element('download-back').addEventListener('click', () => backToList());
   element('download-cancel').addEventListener('click', () => cancel(viewing));
   element('download-retry').addEventListener('click', () => start(viewing));
   element('download-reauth').addEventListener('click', () => {
@@ -49,6 +45,7 @@ export function setupDownloads(options) {
   setupReader({
     onSync: syncNote,
     onReload: ({ id, title }) => openStored(id, title, true),
+    onView: options.onView,
   });
 }
 
@@ -126,7 +123,9 @@ export function openEntry(entry, title, rootId) {
   rememberList();
   show('note-message', '');
   if (records.has(entry.id)) {
-    openStored(entry.id, title);
+    // 雙欄時點開著的那一份：留在原處，不重新載入。
+    if (readingNote()?.id === entry.id) focusNote();
+    else openStored(entry.id, title);
     return;
   }
   showJob(jobFor(entry, title, { rootId }));
@@ -168,6 +167,7 @@ function showJob(job) {
   element('download').hidden = false;
   if (job.state === 'running') render(job);
   else start(job);
+  element('download-back').focus();
 }
 
 function start(job) {
@@ -238,6 +238,7 @@ async function run(job, token) {
   } else if (viewing === job) {
     leaveDownload();
     element('library').hidden = false;
+    restoreList();
     openStored(job.id, job.title);
   } else {
     show('note-message', `「${job.title}」下載完成。`);
@@ -245,10 +246,14 @@ async function run(job, token) {
   }
 }
 
+export const downloadShown = () => !element('download').hidden;
+
 function backToList() {
+  const id = viewing?.id;
   leaveDownload();
   element('library').hidden = false;
   restoreList();
+  if (id) focusEntry(id);
 }
 
 async function cancel(job) {

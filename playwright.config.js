@@ -2,6 +2,10 @@ import './tests/browsers-path.js';
 import os from 'node:os';
 import { defineConfig } from '@playwright/test';
 
+const SPECS = /(app|browse|download|keep|reader|removed|sync|update|search|space|ai-note|layout)\.spec\.js/;
+// 預設是手機直向（單欄）；其他尺寸由測試自己設定。
+const PHONE = { width: 390, height: 844 };
+
 export default defineConfig({
   testDir: 'tests',
   outputDir: 'test-results',
@@ -11,8 +15,8 @@ export default defineConfig({
   retries: 0,
   reporter: 'list',
   projects: [
-    { name: 'chromium', testMatch: /(app|browse|download|keep|reader|removed|sync|update|search|space|ai-note)\.spec\.js/, use: { browserName: 'chromium' } },
-    { name: 'webkit', testMatch: /(app|browse|download|keep|reader|removed|sync|update|search|space|ai-note)\.spec\.js/, use: { browserName: 'webkit' } },
+    { name: 'chromium', testMatch: SPECS, use: { browserName: 'chromium', viewport: PHONE } },
+    { name: 'webkit', testMatch: SPECS, use: { browserName: 'webkit', viewport: PHONE } },
     { name: 'files', testMatch: 'files.spec.js' }, // 不開瀏覽器的檔案檢查
   ],
 });
