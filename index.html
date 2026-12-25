@@ -68,15 +68,23 @@
   </main>
 
   <div id="reader" hidden>
-    <header>
-      <button id="reader-back" type="button">返回</button>
-      <span id="reader-title"></span>
-    </header>
-    <details id="reader-warnings" hidden>
-      <summary></summary>
-      <ul></ul>
-    </details>
-    <div id="reader-content"></div>
+    <div id="reader-stage">
+      <header id="reader-bar">
+        <div class="bar-row">
+          <button id="reader-back" type="button">返回</button>
+          <span id="reader-title"></span>
+        </div>
+        <div id="reader-notice" class="bar-row" hidden>
+          <span id="reader-notice-text" role="status"></span>
+          <button id="reader-notice-close" type="button">知道了</button>
+        </div>
+        <details id="reader-warnings" hidden>
+          <summary></summary>
+          <ul></ul>
+        </details>
+      </header>
+      <div id="reader-content"></div>
+    </div>
   </div>
 
   <div id="update" role="status" hidden>

@@ -178,3 +178,32 @@ test('a failed upgrade leaves the old app working and succeeds later', async ({ 
   await upgraded(page, site);
   await openNote(page, '旅行 清單');
 });
+
+const DOWNLOADS = '156a3d9'; // 已部署的「下載並開啟筆記」
+
+test('upgrading from the deployed download release keeps downloaded notes', async ({ playwright, browserName, site, google }) => {
+  await persistent({ playwright, browserName }, async (launch) => {
+    site.revision = DOWNLOADS;
+    const old = await launch();
+    await synced(old, site);
+    await openNote(old, '旅行 清單');
+    await back(old);
+    const [oldShell] = await shells(old);
+
+    site.revision = null;
+    const page = await launch();
+    await page.goto(site.url);
+    await expect(banner(page)).toBeVisible();
+    await Promise.all([page.waitForEvent('load'), reload(page).click()]);
+    await expect.poll(() => shells(page)).toEqual([`shell-${await version(site)}`]);
+    expect(await shells(page)).not.toContain(oldShell);
+
+    await site.stop();
+    await google.stop();
+    const offline = await launch();
+    await offline.goto(site.url);
+    await openNote(offline, '旅行 清單');
+    await expect(noteHeading(offline)).toHaveText('旅行 清單.html');
+    await expect(offline.locator('#reader-bar')).toBeVisible();
+  });
+});

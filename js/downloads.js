@@ -2,7 +2,7 @@
 import { config } from './config.js';
 import { createDownload, NoteError } from './download.js';
 import { cleanUp, isStored, noteRoot } from './library.js';
-import { openNote } from './reader.js';
+import { cancelOpen, openNote, rememberList, restoreList } from './reader.js';
 import { deleteNote, getNotes } from './store.js';
 import { ensureControlled } from './update.js';
 
@@ -21,6 +21,7 @@ export function setupDownloads(options) {
   element('download-back').addEventListener('click', () => {
     leaveDownload();
     element('library').hidden = false;
+    restoreList();
   });
   element('download-cancel').addEventListener('click', () => cancel(viewing));
   element('download-retry').addEventListener('click', () => start(viewing));
@@ -66,6 +67,8 @@ export function leaveDownload() {
 /** 必須由點擊事件直接呼叫：沒有 token 時要同步開啟登入。 */
 export function openEntry(entry, title) {
   opening += 1;
+  cancelOpen();
+  rememberList();
   show('note-message', '');
   if (records.has(entry.id)) {
     openStored(entry.id, title);
@@ -153,6 +156,7 @@ function cancel(job) {
   job.download?.discard().catch(() => {});
   leaveDownload();
   element('library').hidden = false;
+  restoreList();
 }
 
 async function openStored(id, title) {
@@ -171,7 +175,7 @@ async function openStored(id, title) {
     show('note-message', error.message);
     return;
   }
-  if (turn === opening) openNote({ title, url: noteRoot(id), warnings: record.warnings });
+  if (turn === opening) openNote({ id, title, url: noteRoot(id), warnings: record.warnings });
 }
 
 function errorMessage(error) {

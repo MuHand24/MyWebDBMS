@@ -300,7 +300,7 @@ export class Recorder extends Server {
   constructor() {
     super((request) => {
       this.paths.push(request.url);
-      return [200, { 'Access-Control-Allow-Origin': '*' }, ''];
+      return [200, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'text/html' }, ''];
     });
     this.paths = [];
   }
@@ -357,7 +357,8 @@ export class Site extends Server {
     await this.delay(name);
     let body = this.#deployed(name);
     if (body === null) return missing;
-    if (name === 'sw.js' && !this.revision) body = stamp(body, (file) => this.#deployed(file));
+    // 假服務改寫了部分檔案，版本與雜湊要跟著改寫後的內容。舊版沒有雜湊區塊。
+    if (name === 'sw.js' && body.includes('<shell-version>')) body = stamp(body, (file) => this.#deployed(file));
     if (Object.hasOwn(this.corrupt, name)) body = this.corrupt[name](body);
 
     const headers = {

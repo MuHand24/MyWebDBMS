@@ -11,8 +11,8 @@ export default defineConfig({
   retries: 0,
   reporter: 'list',
   projects: [
-    { name: 'chromium', testMatch: /(app|browse|download|update)\.spec\.js/, use: { browserName: 'chromium' } },
-    { name: 'webkit', testMatch: /(app|browse|download|update)\.spec\.js/, use: { browserName: 'webkit' } },
+    { name: 'chromium', testMatch: /(app|browse|download|reader|update)\.spec\.js/, use: { browserName: 'chromium' } },
+    { name: 'webkit', testMatch: /(app|browse|download|reader|update)\.spec\.js/, use: { browserName: 'webkit' } },
     { name: 'files', testMatch: 'files.spec.js' }, // 不開瀏覽器的檔案檢查
   ],
 });

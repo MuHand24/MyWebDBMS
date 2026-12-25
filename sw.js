@@ -13,8 +13,10 @@ const SHELL_FILES = [
   'js/drive.js',
   'js/folder-input.js',
   'js/library.js',
+  'js/links.js',
   'js/reader.js',
   'js/store.js',
+  'js/toolbar.js',
   'js/update.js',
   'icons/apple-touch-icon.png',
   'icons/icon-192.png',
@@ -22,10 +24,10 @@ const SHELL_FILES = [
 ];
 
 // <shell-version> 由 `npm run shell:update` 產生，請勿手改。
-const SHELL_VERSION = '57f69dd05e783657';
+const SHELL_VERSION = 'c1b3a34c8a76d087';
 const SHELL_HASHES = {
-  'index.html': '1607a994ef105b3aa6631cf9e335ed6a1a2bf4a04fc51f45e6d9856a08d63571',
-  'app.css': '89108c3644da0bcc3a0580a171d63dfca5e4c0f94d7b436c2433f0938c687770',
+  'index.html': '92287c8c5140f34a641513a66710eb56899389442786163969ffeb5709102e1d',
+  'app.css': 'c3a5e8ecd85698f9c140690b5096d371af8d7d69b9026d48d492c2ece81181d3',
   'manifest.webmanifest': '65054e035e598c7f37563cefdce857de32c764520fa90696a625dd286bccf9b4',
   'js/app.js': 'bf972d7f87e324d53539f49677be2c3e8844329a167255bd4ae2ec9529a86e8f',
   'js/auth.js': 'e9a78943519f15365231ae0bb8a49617c8f843720fedad75aa53cee7a2e7df7c',
@@ -33,12 +35,14 @@ const SHELL_HASHES = {
   'js/catalog.js': '4f84d86d9da5150b2c6b9e7ac41e0100b3b9ae6707fcdd90072b7052d8d3a243',
   'js/config.js': 'c9200248f6c6ee9fa19dc5dc3cb0882dcbfb11a42a86dddc6f91fda6b3a9f921',
   'js/download.js': '0c22380bda9667efc775381df7b0caea669e092f59314cb09610c9f77b501d1a',
-  'js/downloads.js': '8f8f1b50bfd9f24190c9406bf150f1b9765828baf89b84507ed3c8c266ff3d2a',
+  'js/downloads.js': 'ff490e8034a4077917065228abae0ec1e8b5ff33891da6fb8224ee289137c440',
   'js/drive.js': 'da2cc137c5ecb7d4163a492e844181480f7e63be1db5753680c1ccc48fb702d0',
   'js/folder-input.js': '93532e536bd0f455cc6eb1ed2fdb65e630b8aed3c59fc5027cf7b4c67456a07b',
   'js/library.js': '21865451898f2f06a79dbd3ecbcd73a2c5812c33813bfdc910433f65fca9cb08',
-  'js/reader.js': '94673dd512790c0a34a7f50331bf6b4784c22a498c9e6e5b96191f56eb582944',
+  'js/links.js': 'ca63cb4d4787a1fdae147b3003e0f4a8c5c5bb1daa3fffce456963f5ddae2fff',
+  'js/reader.js': '9e2229eefe3d572549dbc804fd8a2f643798e6c729e8723993728501396c3c72',
   'js/store.js': '3b9a060fb149c20302c9cd3bcad2075a71a59ccb42074cee385725d9ac3fe90a',
+  'js/toolbar.js': 'cfdbbd8b653b9fb12a655f8004d5589472f9acdcbb38aeb9db0b24801a7d8815',
   'js/update.js': 'eea46c5c017b90262f08fd1d66982eff2918e1092153848160922a7c345f9a40',
   'icons/apple-touch-icon.png': '948edbab09a6a57fae78e95ce9d641634cf23f51cdfc00b03337fa359d624b4b',
   'icons/icon-192.png': '9245be9622fe82a06297cdaee4426a8029ac711e0232276ed148e43f4b367744',
@@ -154,14 +158,24 @@ const noteHeaders = (type, csp) => ({
   'Cache-Control': 'no-store',
 });
 
+const escapeHtml = (text) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+
+/** message 是固定文字或已跳脫的 HTML。meta 讓閱讀器知道這不是筆記的頁面。 */
 function errorPage(status, title, message, csp) {
   const body = '<!DOCTYPE html><html lang="zh-Hant"><meta charset="utf-8">'
     + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+    + `<meta name="mywebdbms-error" content="${status}">`
+    + '<style>body{font-family:system-ui,sans-serif;overflow-wrap:anywhere;margin:1rem}</style>'
     + `<title>${title}</title><p>${message}`;
   return new Response(body, { status, headers: noteHeaders(MIME_TYPES.html, csp) });
 }
 
-const notFound = (csp) => errorPage(404, '找不到檔案', '找不到這個頁面或檔案。', csp);
+/** 缺少的路徑以純文字顯示；給了筆記根網址就提供回首頁的連結。 */
+function notFound(csp, path, noteRoot) {
+  let message = '找不到這個頁面或檔案。';
+  if (path !== undefined) message += `<p><code>${escapeHtml(path)}</code><p><a href="${escapeHtml(noteRoot)}">回到首頁</a>`;
+  return errorPage(404, '找不到檔案', message, csp);
+}
 
 /** 讀取筆記的同步紀錄。不建立也不升級資料庫；裝置儲存不回應時放棄。 */
 function readRecord(noteId) {
@@ -198,15 +212,19 @@ async function serveNote(url) {
   if (!raw.length) return redirect(noteRoot + search);
   const directory = raw.at(-1) === '';
   if (directory) raw[raw.length - 1] = 'index.html';
+  const readable = (segment) => {
+    try { return decodeURIComponent(segment); } catch { return segment; }
+  };
+  const missing = () => notFound(csp, raw.map(readable).join('/'), noteRoot);
 
   // 與寫入快取時相同的寫法：逐段解碼、正規化、再編碼。
   let segments;
   try {
     segments = raw.map((segment) => decodeURIComponent(segment).normalize('NFC'));
   } catch {
-    return notFound(csp);
+    return missing();
   }
-  if (segments.some((segment) => !segment || segment.includes('/'))) return notFound(csp);
+  if (segments.some((segment) => !segment || segment.includes('/'))) return missing();
   const path = segments.map(encodeURIComponent).join('/');
 
   let record;
@@ -215,7 +233,7 @@ async function serveNote(url) {
   } catch {
     return errorPage(503, '無法讀取', '裝置儲存沒有回應。請返回清單，再開啟一次。', csp);
   }
-  if (!record) return notFound(csp);
+  if (!record) return missing();
 
   const options = { cacheName: record.cacheName };
   const stored = await caches.match(noteRoot + path, options);
@@ -223,7 +241,7 @@ async function serveNote(url) {
     if (!directory && await caches.match(`${noteRoot}${path}/index.html`, options)) {
       return redirect(`${noteRoot}${path}/${search}`);
     }
-    return notFound(csp);
+    return missing();
   }
 
   const extension = /\.([^./]+)$/.exec(segments.at(-1))?.[1].toLowerCase();
