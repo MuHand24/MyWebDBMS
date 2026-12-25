@@ -8,7 +8,7 @@
 
 **Status:** ready-for-human（需要使用者操作；說明文件可由 agent 先準備）
 
-- [ ] 提供逐步說明：筆記專用帳號、檢視者分享、Drive API、OAuth 測試使用者、正式與開發用 Client ID、GitHub Pages
+- [x] 提供逐步說明（`docs/setup/iphone-verification.md`）：筆記專用帳號、檢視者分享、Drive API、Personal 模式的 Client ID、GitHub Pages
 - [ ] 公開前檢查所有檔案與 commit 歷史，且 commit 使用 GitHub noreply 信箱
 - [ ] commit、push 與公開 repo 都先取得使用者同意
 - [ ] GitHub 帳號已啟用 passkey 或 2FA，且沒有其他 Pages 網站

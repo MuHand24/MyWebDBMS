@@ -16,7 +16,7 @@ let loadingAuth = false;
 
 function driveErrorMessage(error) {
   if (!error.status) return '無法連線到 Google Drive，請檢查網路後再試。';
-  if (error.status === 403 || error.status === 404) return '無法讀取這個資料夾。請確認 ID 正確且已分享給登入的帳號。';
+  if (error.status === 403 || error.status === 404) return '無法讀取這個資料夾。請確認 ID 正確、已分享給登入的帳號，且已啟用 Google Drive API。';
   return `讀取清單失敗（HTTP ${error.status}），請稍後再試。`;
 }
 

@@ -1,0 +1,100 @@
+# iPhone 實機驗證：逐步說明
+
+依序完成 A 到 D。Google 和 GitHub 的畫面文字可能略有不同，以意思相近的選項為準。
+
+> **不要把以下內容貼到聊天、程式或 GitHub**：密碼、Client Secret、筆記根資料夾 ID。只有 Client ID 可以公開。
+
+## A. Google 設定（在電腦上，約 15 分鐘）
+
+### A1. 建立筆記專用帳號
+
+1. 建立一個新的 Google 帳號，只用於這個系統。
+2. 為它開啟兩步驟驗證或 passkey。
+
+建議為這個帳號另開一個瀏覽器設定檔，避免和主帳號混淆。
+
+### A2. 分享筆記資料夾
+
+1. 用**主帳號**在 Google Drive 建立一個測試資料夾，放入一兩個不重要的檔案。測試通過前先不要用真正的筆記。
+2. 將它分享給筆記專用帳號，權限選**檢視者**。一般存取權維持「限制」。
+3. 用**筆記專用帳號**開啟這個資料夾，確認看得到檔案。
+4. 網址中 `/folders/` 後面、`?` 之前的文字就是資料夾 ID。先自行記下，稍後在 iPhone 輸入。
+
+### A3. 建立 Client ID（Personal 模式）
+
+以下全程使用**筆記專用帳號**。Personal 模式只允許建立者本人登入，用錯帳號就要重新建立。
+
+1. 開啟 <https://console.cloud.google.com/auth/overview/personal>，確認右上角是筆記專用帳號。
+2. 建立新專案。應用程式類型選 **Web application（網頁應用程式）**。
+3. 閱讀並決定是否同意服務條款，再按 Continue。
+4. 複製 **Client ID**，格式為 `….apps.googleusercontent.com`。**Client Secret 用不到**，不必下載或保存。
+5. 開啟 <https://console.cloud.google.com/auth/clients>，點進剛才的用戶端。
+6. 在 **Authorized JavaScript origins（已授權的 JavaScript 來源）** 加入下面這一行並儲存。結尾不要有 `/`，也不要加上 `/MyWebDBMS`：
+
+   ```text
+   https://muhand24.github.io
+   ```
+
+7. Authorized redirect URIs 留空。設定可能要等幾分鐘才生效。
+
+### A4. 啟用 Drive API
+
+1. 開啟 <https://console.cloud.google.com/apis/library/drive.googleapis.com>。
+2. 確認上方選的是剛才的專案，按 **Enable（啟用）**。
+
+如果畫面要求綁定信用卡或付費，先停下來，本系統不需要。
+
+## B. 填入 Client ID
+
+把 Client ID 填進 `js/config.js` 的 `clientId`，執行 `npm test`，再 commit。
+
+## C. GitHub 設定（在電腦上，約 5 分鐘）
+
+1. 確認 GitHub 帳號已啟用 passkey 或兩步驟驗證。能修改這個 repo 的人，就能修改你登入時執行的程式。
+2. 在 GitHub 的 **Settings → Emails** 開啟隱藏信箱，以及阻擋會洩漏信箱的推送。
+3. 將 `main` 推送到 GitHub。
+4. 在 repo 的 **Settings → General → Danger Zone** 把可見性改為 **Public**。從這時起，所有檔案與 commit 歷史都能被任何人看到。
+5. 在 repo 的 **Settings → Pages**，Source 選 **Deploy from a branch**，分支選 `main`、資料夾選 `/ (root)`，按 Save。
+6. 幾分鐘後開啟 <https://muhand24.github.io/MyWebDBMS/>，應看到 App 畫面。
+
+## D. iPhone 測試（約 10 分鐘）
+
+### D1. 安裝
+
+1. 用 **Safari** 開啟 <https://muhand24.github.io/MyWebDBMS/>。
+2. 按「分享」→「加入主畫面」。若出現「以網頁 App 開啟」的選項，請保持開啟。
+3. 之後都從**主畫面圖示**開啟。它和 Safari 的資料是分開的。
+
+### D2. 測試清單
+
+| # | 操作 | 應看到的結果 |
+| :-- | :--- | :--- |
+| 1 | 從主畫面圖示開啟 | 全螢幕，沒有網址列；顯示「可離線閱讀」 |
+| 2 | 輸入資料夾 ID，按「使用 Google 登入」，選擇筆記專用帳號並同意 | 視窗自動關閉，並列出測試資料夾的內容 |
+| 3 | 開啟範例筆記 | 本機資源全部「正常」，外部資源全部「已封鎖」 |
+| 4 | 前往第二頁，再回到第一頁，按「返回」 | 都能正常切換 |
+| 5 | 滑掉 App 重新開啟，再登入一次 | 資料夾 ID 還在，可以再次列出清單 |
+| 6 | 滑掉 App，開啟飛航模式並關閉 Wi-Fi，再從圖示開啟 | App 能開啟，範例筆記兩頁都能閱讀 |
+| 7 | 關閉飛航模式，超過 1 小時後再登入 | 可以再次列出清單 |
+
+第 2 項若失敗，在 Safari 分頁中重試一次，並記下結果。這能分辨是主畫面模式的限制，還是設定問題。
+
+### D3. 回報
+
+提供 iOS 版本、每一項通過或失敗，以及失敗時畫面上的文字。截圖前先遮住資料夾 ID、信箱與檔名。
+
+## 常見問題
+
+| 狀況 | 可能原因 |
+| :--- | :--- |
+| `origin_mismatch` | A3 第 6 步的來源有誤，或設定還沒生效 |
+| `client_user_mismatch` | 登入的帳號不是建立 Client ID 的筆記專用帳號 |
+| 無法讀取資料夾 | 資料夾 ID 有誤、沒有分享，或 Drive API 尚未啟用 |
+| 登入視窗被瀏覽器擋下 | 在 iPhone 的 Safari 設定中檢查「阻擋彈出式視窗」 |
+| 清單是空的 | 資料夾沒有檔案，或登入的帳號沒有權限 |
+
+## 參考資料
+
+- [Google：Personal 模式設定](https://support.google.com/cloud/answer/15544987#personal-mode-onboarding)
+- [Google：使用者類型的差異](https://support.google.com/cloud/answer/15549945#user-type-personal)
+- [GitHub：設定 Pages 的發布來源](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)

@@ -118,7 +118,7 @@ date: 2026-12-26
 - 收到 401 時清除 token、暫停工作並提示重新授權，成功後繼續。
 - 登出時撤銷 token；清除本機筆記是獨立選項。
 - iPhone 備案順序：彈窗登入、整頁跳轉登入、在 Safari 分頁使用。由原型的實測結果決定。
-- OAuth 先使用 Testing，穩定後可改為 Production。正式與本機開發使用不同的 Client ID。
+- OAuth 使用 Google 的 Personal 模式，並由筆記專用帳號建立：只有該帳號能登入，沒有 7 天授權期限，也不需審查。正式 Client ID 只允許正式網站來源；本機開發使用假服務，需要連線真實 Google 時才另建 Client ID。
 
 ### 目錄
 
@@ -232,7 +232,7 @@ repo 在原型需要公開網址時設為公開，公開前先檢查內容與 co
 ### 使用者需完成的準備
 
 1. 建立筆記專用帳號，並由主帳號以「檢視者」分享筆記根資料夾。
-2. 在 Google Cloud 啟用 Drive API、設定 OAuth 測試使用者並建立 Client ID。
+2. 以筆記專用帳號在 Google Cloud 用 Personal 模式建立 Client ID，並啟用 Drive API。步驟見 `docs/setup/iphone-verification.md`。
 3. 將 repo 設為公開並啟用 GitHub Pages。
 4. 以 iPhone 進行原型實測。
 
