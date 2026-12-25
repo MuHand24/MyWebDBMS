@@ -1,16 +1,8 @@
-import { test, expect } from './fixtures.js';
+import { test, expect, entryNames, folderField, saveButton, setup, syncButton } from './fixtures.js';
 import { FAKE_ROOT_ID, FAKE_TOKEN, Site } from './server.js';
 
-const LOGIN = '使用 Google 登入';
-
-const loginButton = (page) => page.getByRole('button', { name: LOGIN });
 const sampleButton = (page) => page.getByRole('button', { name: '開啟範例筆記' });
-const driveItems = (page) => page.locator('#drive-list li');
-
-async function login(page, folderId = FAKE_ROOT_ID) {
-  await page.getByLabel('筆記根資料夾 ID').fill(folderId);
-  await loginButton(page).click();
-}
+const ROOT_NAMES = ['<b>不是粗體</b>', '程式筆記', '旅行 清單'];
 
 async function openSample(page) {
   await sampleButton(page).click();
@@ -42,23 +34,25 @@ async function checkNotePages(page) {
 test('login waits for GIS then lists the first level', async ({ page, site, google }) => {
   google.holdGis();
   await page.goto(site.url, { waitUntil: 'domcontentloaded' });
-  await expect(loginButton(page)).toBeDisabled();
+  await expect(saveButton(page)).toBeDisabled();
   google.releaseGis();
-  await expect(loginButton(page)).toBeEnabled();
+  await expect(saveButton(page)).toBeEnabled();
 
-  await login(page);
+  await setup(page);
 
   // 假服務只接受點擊事件內同步發出的登入要求；每頁 2 筆以涵蓋分頁。
-  await expect(driveItems(page)).toHaveText([/程式筆記/, /旅行 清單\.html/, /<b>不是粗體<\/b>/]);
-  expect(google.requests).toEqual(Array(2).fill(['/drive/v3/files', `Bearer ${FAKE_TOKEN}`]));
+  await expect(entryNames(page)).toHaveText(ROOT_NAMES);
+  expect(google.requests.length).toBeGreaterThan(0);
+  for (const request of google.requests) expect(request.authorization).toBe(`Bearer ${FAKE_TOKEN}`);
 });
 
 test('folder id is remembered on the device', async ({ page, site }) => {
   await page.goto(site.url);
-  await login(page);
-  await expect(driveItems(page)).toHaveCount(3);
+  await setup(page);
+  await expect(entryNames(page)).toHaveCount(3);
   await page.reload();
-  await expect(page.getByLabel('筆記根資料夾 ID')).toHaveValue(FAKE_ROOT_ID);
+  await page.getByRole('button', { name: '設定' }).click();
+  await expect(folderField(page)).toHaveValue(FAKE_ROOT_ID);
 });
 
 for (const [error, message] of [
@@ -68,19 +62,20 @@ for (const [error, message] of [
   test(`popup problem is explained: ${error}`, async ({ page, site, google }) => {
     google.popupError = error;
     await page.goto(site.url);
-    await login(page);
+    await setup(page);
     await expect(page.locator('#auth-status')).toContainText(message);
+    expect(google.requests).toEqual([]);
   });
 }
 
 test('expired token asks to sign in again', async ({ page, site, google }) => {
-  google.driveStatus = 401;
+  google.fault = () => 401;
   await page.goto(site.url);
-  await login(page);
-  await expect(page.locator('#auth-status')).toContainText('授權已失效');
-  google.driveStatus = null;
-  await loginButton(page).click();
-  await expect(driveItems(page)).toHaveCount(3);
+  await setup(page);
+  await expect(page.locator('#sync-status')).toContainText('授權已失效');
+  google.fault = () => null;
+  await page.getByRole('button', { name: '重新授權' }).click();
+  await expect(entryNames(page)).toHaveCount(3);
 });
 
 test('missing client id is explained', async ({ page, google, external }) => {
@@ -88,7 +83,7 @@ test('missing client id is explained', async ({ page, google, external }) => {
   try {
     await page.goto(site.url);
     await expect(page.locator('#auth-status')).toContainText('尚未設定 Client ID');
-    await expect(loginButton(page)).toBeDisabled();
+    await expect(saveButton(page)).toBeDisabled();
     await checkNotePages(page);
   } finally {
     await site.stop();
@@ -199,11 +194,11 @@ test('installable on the home screen', async ({ page, site }) => {
 test('google addresses cannot be changed by url or input', async ({ page, site, google, external }) => {
   const evil = external.origin;
   await page.goto(`${site.url}?gisScriptUrl=${evil}/gis.js&driveApiBase=${evil}&clientId=x#driveApiBase=${evil}`);
-  await login(page, `${evil}/drive/v3`);
-  await expect(page.locator('#drive-status')).toContainText('資料夾 ID 格式不正確');
+  await setup(page, `${evil}/drive/v3`);
+  await expect(page.locator('#input-error')).toContainText('只接受 drive.google.com');
   expect(google.requests).toEqual([]);
-  await login(page);
-  await expect(driveItems(page)).toHaveCount(3);
+  await setup(page);
+  await expect(entryNames(page)).toHaveCount(3);
   expect(external.paths).toEqual([]);
 });
 
@@ -245,7 +240,7 @@ test('offline relaunch still reads the note', async ({ playwright, browserName, 
     const offline = await context.newPage();
     await offline.goto(site.url);
     await expect(offline.locator('#gis-status')).toContainText('無法載入 Google 登入');
-    await expect(loginButton(offline)).toBeDisabled();
+    await expect(saveButton(offline)).toBeDisabled();
     await checkNotePages(offline);
   } finally {
     await context.close();
@@ -255,7 +250,7 @@ test('offline relaunch still reads the note', async ({ playwright, browserName, 
 test('redeployed app files take effect without reinstall', async ({ page, site }) => {
   await page.goto(site.url);
   await expect(sampleButton(page)).toBeEnabled();
-  await expect(loginButton(page)).toBeEnabled();
+  await expect(saveButton(page)).toBeEnabled();
   site.clientId = ''; // 模擬重新部署了不同內容的設定檔
   await page.reload();
   await expect(page.locator('#auth-status')).toContainText('尚未設定 Client ID');
@@ -329,8 +324,9 @@ for (const [label, openBody] of [
     page.on('pageerror', (error) => errors.push(error));
     await page.goto(site.url);
     await checkNotePages(page);
-    await login(page);
-    await expect(driveItems(page)).toHaveCount(3);
+    await setup(page);
+    await expect(entryNames(page)).toHaveCount(3);
+    await expect(syncButton(page)).toBeEnabled();
     expect(errors).toEqual([]);
   });
 }

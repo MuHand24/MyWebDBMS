@@ -1,5 +1,5 @@
 // Service Worker：快取主程式，並以虛擬路徑提供本機筆記。不處理 token。
-const SHELL_CACHE = 'shell-v1'; // SHELL_FILES 清單有變動時遞增
+const SHELL_CACHE = 'shell-v2'; // SHELL_FILES 清單有變動時遞增
 const SHELL_FILES = [
   './',
   'index.html',
@@ -7,8 +7,11 @@ const SHELL_FILES = [
   'manifest.webmanifest',
   'js/app.js',
   'js/auth.js',
+  'js/browse.js',
+  'js/catalog.js',
   'js/config.js',
   'js/drive.js',
+  'js/folder-input.js',
   'js/reader.js',
   'js/sample-note.js',
   'js/store.js',

@@ -20,21 +20,42 @@
   <main id="home">
     <h1>MyWebDBMS</h1>
 
-    <section>
+    <section id="setup" hidden>
+      <h2 id="setup-title">首次設定</h2>
+      <p>貼上 Google Drive 筆記根資料夾的連結或 ID。它只保存在這台裝置上。</p>
+      <label for="folder-input">筆記根資料夾連結或 ID</label>
+      <input id="folder-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <p id="input-error" role="status"></p>
+      <button id="save-folder" type="button" disabled>儲存並同步</button>
+      <button id="cancel-setup" type="button" hidden>取消</button>
+    </section>
+
+    <section id="library" hidden>
+      <div class="toolbar">
+        <button id="sync" type="button" disabled>同步</button>
+        <button id="open-settings" type="button">設定</button>
+      </div>
+      <p id="synced-at"></p>
+      <p id="sync-status" role="status"></p>
+      <button id="reauth" type="button" hidden>重新授權</button>
+      <p id="notice" role="status"></p>
+      <div id="browser" hidden>
+        <button id="up" type="button" hidden>返回上層</button>
+        <p id="location"></p>
+        <ul id="warnings"></ul>
+        <p id="note-hint" hidden>筆記的下載與閱讀尚未支援。</p>
+        <ul id="entries"></ul>
+        <p id="empty" hidden>這個分類沒有筆記或子分類。</p>
+      </div>
+    </section>
+
+    <p id="gis-status" role="status"></p>
+    <p id="auth-status" role="status"></p>
+
+    <section id="sample">
       <h2>範例筆記</h2>
       <button id="open-sample" type="button" disabled>開啟範例筆記</button>
       <p id="note-status" role="status">正在準備離線內容…</p>
-    </section>
-
-    <section>
-      <h2>Google Drive</h2>
-      <label for="folder-id">筆記根資料夾 ID</label>
-      <input id="folder-id" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <button id="sign-in" type="button" disabled>使用 Google 登入</button>
-      <p id="gis-status" role="status"></p>
-      <p id="auth-status" role="status"></p>
-      <p id="drive-status" role="status"></p>
-      <ul id="drive-list"></ul>
     </section>
   </main>
 

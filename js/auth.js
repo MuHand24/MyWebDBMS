@@ -22,7 +22,7 @@ export async function loadAuth(config, { onToken, onError }) {
     client_id: config.clientId,
     scope: config.scope,
     callback: (response) => {
-      if (response.access_token) onToken(response.access_token);
+      if (response.access_token) onToken(response.access_token, Number(response.expires_in) || 3600);
       else onError(`登入失敗（${response.error}）。請再試一次。`);
     },
     error_callback: (error) => onError(POPUP_MESSAGES[error.type] ?? `登入失敗（${error.type}）。請再試一次。`),

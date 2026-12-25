@@ -21,7 +21,39 @@ const CONTENT_TYPES = {
 export const FAKE_TOKEN = 'fake-access-token';
 export const FAKE_CLIENT_ID = 'test-client-id.apps.googleusercontent.com';
 export const FAKE_ROOT_ID = 'fake-root-folder';
-const FOLDER_MIME = 'application/vnd.google-apps.folder';
+export const FOLDER_MIME = 'application/vnd.google-apps.folder';
+
+/** 假 Drive 裡的一個檔案或資料夾。名稱以 / 結尾代表資料夾。 */
+export function entry(id, name, parent, extra = {}) {
+  const folder = name.endsWith('/');
+  return {
+    id,
+    name: folder ? name.slice(0, -1) : name,
+    mimeType: folder ? FOLDER_MIME : 'text/html',
+    parents: parent ? [parent] : [],
+    modifiedTime: '2026-01-01T00:00:00.000Z',
+    trashed: false,
+    ...extra,
+  };
+}
+
+const defaultFiles = () => [
+  entry(FAKE_ROOT_ID, '我的筆記/'),
+  entry('code', '程式筆記/', FAKE_ROOT_ID),
+  entry('empty', '<b>不是粗體</b>/', FAKE_ROOT_ID),
+  entry('trip', '旅行 清單.html', FAKE_ROOT_ID),
+  entry('store', '.DS_Store', FAKE_ROOT_ID, { mimeType: 'application/octet-stream' }),
+  entry('doc', '原生文件.html', FAKE_ROOT_ID, { mimeType: 'application/vnd.google-apps.document' }),
+  entry('link', '捷徑.html', FAKE_ROOT_ID, { mimeType: 'application/vnd.google-apps.shortcut' }),
+  entry('gone', '垃圾桶.html', FAKE_ROOT_ID, { trashed: true }),
+  entry('deep', '進階/', 'code'),
+  entry('ch10', 'ch10.HTM', 'deep'),
+  entry('ch2', 'ch2.html', 'deep'),
+  entry('book', '手冊/', 'code'),
+  entry('book-index', 'index.html', 'book'),
+  entry('book-assets', 'assets/', 'book'),
+  entry('book-page', '內頁.html', 'book-assets'),
+];
 
 /** 服務一個處理器（回傳 [狀態, 標頭, 內容]）；stop() 之後該埠號真的無法連線。 */
 class Server {
@@ -67,17 +99,16 @@ class Server {
 
 /** 假的 GIS script 與 Drive API。測試可調整屬性來模擬各種狀況。 */
 export class FakeGoogle extends Server {
-  requests = []; // [路徑, Authorization 標頭]
+  requests = []; // { path, search, authorization }
   popupError = null; // 例如 'popup_closed'
-  driveStatus = null; // 例如 401
+  expiresIn = 3599;
+  forbiddenReason = 'accessNotConfigured';
   pageSize = 2;
-  folders = {
-    [FAKE_ROOT_ID]: [
-      { id: 'f1', name: '程式筆記', mimeType: FOLDER_MIME },
-      { id: 'f2', name: '旅行 清單.html', mimeType: 'text/html' },
-      { id: 'f3', name: '<b>不是粗體</b>', mimeType: 'text/plain' },
-    ],
-  };
+  files = defaultFiles();
+  // 指定某些請求出錯：回傳 HTTP 狀態、'hang'（不回應）或 null（照常）。
+  fault = () => null;
+  // 回傳 Promise 時，該請求等它完成才回應。
+  delay = () => null;
   #gate = Promise.resolve();
   #openGate = () => {};
 
@@ -103,7 +134,7 @@ export class FakeGoogle extends Server {
     const url = new URL(request.url, this.origin);
     if (url.pathname === '/gsi/client') {
       await this.#gate;
-      const options = { token: FAKE_TOKEN, popupError: this.popupError };
+      const options = { token: FAKE_TOKEN, popupError: this.popupError, expiresIn: this.expiresIn };
       const script = fs.readFileSync(path.join(ROOT, 'tests/fake_google/gis.js'), 'utf8')
         .replace('__OPTIONS__', () => JSON.stringify(options));
       return [200, { 'Content-Type': CONTENT_TYPES['.js'], 'Cache-Control': 'no-store' }, script];
@@ -117,28 +148,60 @@ export class FakeGoogle extends Server {
     if (request.method === 'OPTIONS') return [204, cors, ''];
 
     const { authorization } = request.headers;
-    this.requests.push([url.pathname, authorization]);
+    this.requests.push({ path: url.pathname, search: url.search, authorization });
 
     const reply = (status, data) => [
       status,
       { ...cors, 'Content-Type': 'application/json; charset=utf-8' },
       JSON.stringify(data),
     ];
+    const fail = (status, reason) => reply(status, { error: { code: status, errors: [{ reason }] } });
 
-    if (url.pathname !== '/drive/v3/files') return reply(404, { error: { code: 404 } });
-    if (this.driveStatus || authorization !== `Bearer ${FAKE_TOKEN}`) {
-      const status = this.driveStatus ?? 401;
-      return reply(status, { error: { code: status } });
+    const route = /^\/drive\/v3\/files(?:\/([^/]+))?$/.exec(url.pathname);
+    if (!route) return fail(404, 'notFound');
+    if (authorization !== `Bearer ${FAKE_TOKEN}`) return fail(401, 'authError');
+
+    // 只接受 App 應該用到的參數；沒有要求的欄位一律不回傳。
+    const [, fileId] = route;
+    const params = url.searchParams;
+    const allowed = fileId ? ['fields'] : ['q', 'fields', 'pageSize', 'pageToken'];
+    if ([...params.keys()].some((key) => !allowed.includes(key))) return fail(400, 'badParameter');
+    const known = ['id', 'name', 'mimeType', 'modifiedTime', 'trashed', 'parents'];
+    const shape = fileId ? /^()([A-Za-z0-9,]+)$/ : /^(nextPageToken,)?files\(([A-Za-z0-9,]+)\)$/;
+    const [, paged, list] = shape.exec(params.get('fields') ?? '') ?? [];
+    const wanted = list?.split(',');
+    if (!wanted || wanted.some((key) => !known.includes(key))) return fail(400, 'badFields');
+    const pick = (file) => Object.fromEntries(wanted.map((key) => [key, file[key]]));
+
+    let info = { kind: 'get', id: fileId };
+    if (!fileId) {
+      const match = /^'([A-Za-z0-9_-]+)' in parents and trashed = false$/.exec(params.get('q'));
+      const size = Number(params.get('pageSize') ?? 100);
+      if (!match || !Number.isInteger(size) || size < 1 || size > 1000) return fail(400, 'badQuery');
+      info = { kind: 'list', id: match[1], start: Number(params.get('pageToken') ?? 0), size };
     }
 
-    const match = /^'([^']+)' in parents and trashed = false$/.exec(url.searchParams.get('q'));
-    if (!match) return reply(400, { error: { code: 400 } });
-    const files = this.folders[match[1]] ?? [];
-    const start = Number(url.searchParams.get('pageToken') ?? 0);
-    const end = start + this.pageSize;
-    const data = { files: files.slice(start, end) };
-    if (end < files.length) data.nextPageToken = String(end);
+    await this.delay(info);
+    const fault = this.fault(info);
+    if (fault === 'hang') return new Promise(() => {});
+    if (fault) return fail(fault, fault === 403 ? this.forbiddenReason : 'fakeError');
+
+    if (info.kind === 'get') {
+      const file = this.files.find((item) => item.id === info.id);
+      return file ? reply(200, pick(file)) : fail(404, 'notFound');
+    }
+    const children = this.files.filter((item) => item.parents.includes(info.id) && !item.trashed);
+    const end = info.start + Math.min(this.pageSize, info.size);
+    const data = { files: children.slice(info.start, end).map(pick) };
+    if (paged && end < children.length) data.nextPageToken = String(end);
     return reply(200, data);
+  }
+
+  /** 已收到的清單請求所查詢的資料夾 ID（每一頁一筆）。 */
+  listed() {
+    return this.requests
+      .map(({ search }) => /^'([^']+)'/.exec(new URLSearchParams(search).get('q') ?? '')?.[1])
+      .filter(Boolean);
   }
 }
 
