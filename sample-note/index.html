@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>範例筆記：第一頁</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>範例筆記：第一頁</h1>
+  <p><a href="page2.html">前往第二頁</a></p>
+
+  <h2>本機資源（應為「正常」）</h2>
+  <ul>
+    <li>外部 CSS 檔：<span data-check="local-css">檢查中</span></li>
+    <li>JS 檔：<span data-check="local-js">檢查中</span></li>
+    <li>eval：<span data-check="eval">檢查中</span></li>
+    <li>WebAssembly：<span data-check="wasm">檢查中</span></li>
+  </ul>
+
+  <h2>外部資源與對外連線（應為「已封鎖」）</h2>
+  <ul>
+    <li>外部程式：<span data-check="script">檢查中</span></li>
+    <li>外部圖片：<span data-check="image">檢查中</span></li>
+    <li>對外連線：<span data-check="fetch">檢查中</span></li>
+    <li>表單送出：<span data-check="form">檢查中</span></li>
+    <li>外掛物件：<span data-check="object">檢查中</span></li>
+  </ul>
+
+  <script src="script.js"></script>
+</body>
+</html>

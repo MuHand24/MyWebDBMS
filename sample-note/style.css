@@ -1,0 +1,4 @@
+body { font-family: system-ui, sans-serif; line-height: 1.7; margin: 1rem; background: #fff; color: #222; }
+h1 { color: rgb(11, 94, 130); font-size: 1.4rem; }
+h2 { font-size: 1.1rem; }
+:root { --style-loaded: yes; }
