@@ -4,7 +4,16 @@ const home = document.getElementById('home');
 const content = document.getElementById('reader-content');
 const heading = document.getElementById('reader-title');
 
-export function openNote({ title, url }) {
+export function openNote({ title, url, warnings = [] }) {
+  const notes = document.getElementById('reader-warnings');
+  notes.hidden = !warnings.length;
+  notes.open = false;
+  notes.querySelector('summary').textContent = `下載時有 ${warnings.length} 項警告`;
+  notes.querySelector('ul').replaceChildren(...warnings.map((text) => {
+    const item = document.createElement('li');
+    item.textContent = text;
+    return item;
+  }));
   const frame = document.createElement('iframe');
   frame.title = title;
   frame.addEventListener('load', () => {

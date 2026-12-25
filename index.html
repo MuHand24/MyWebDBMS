@@ -39,24 +39,32 @@
       <p id="sync-status" role="status"></p>
       <button id="reauth" type="button" hidden>重新授權</button>
       <p id="notice" role="status"></p>
+      <p id="note-message" role="status"></p>
       <div id="browser" hidden>
         <button id="up" type="button" hidden>返回上層</button>
         <p id="location"></p>
         <ul id="warnings"></ul>
-        <p id="note-hint" hidden>筆記的下載與閱讀尚未支援。</p>
         <ul id="entries"></ul>
         <p id="empty" hidden>這個分類沒有筆記或子分類。</p>
       </div>
     </section>
 
+    <section id="download" hidden>
+      <button id="download-back" type="button">返回清單</button>
+      <h2 id="download-title"></h2>
+      <p id="download-message" role="status"></p>
+      <p id="download-progress" role="status"></p>
+      <progress id="download-bar" hidden></progress>
+      <div class="toolbar">
+        <button id="download-reauth" type="button" hidden>重新授權</button>
+        <button id="download-retry" type="button" hidden>重試</button>
+        <button id="download-cancel" type="button">取消下載</button>
+      </div>
+    </section>
+
+    <p id="storage-status" role="status"></p>
     <p id="gis-status" role="status"></p>
     <p id="auth-status" role="status"></p>
-
-    <section id="sample">
-      <h2>範例筆記</h2>
-      <button id="open-sample" type="button" disabled>開啟範例筆記</button>
-      <p id="note-status" role="status">正在準備離線內容…</p>
-    </section>
   </main>
 
   <div id="reader" hidden>
@@ -64,7 +72,16 @@
       <button id="reader-back" type="button">返回</button>
       <span id="reader-title"></span>
     </header>
+    <details id="reader-warnings" hidden>
+      <summary></summary>
+      <ul></ul>
+    </details>
     <div id="reader-content"></div>
+  </div>
+
+  <div id="update" role="status" hidden>
+    <span>有新版本</span>
+    <button id="reload" type="button">重新載入</button>
   </div>
 </body>
 </html>

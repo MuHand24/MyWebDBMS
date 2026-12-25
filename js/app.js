@@ -1,12 +1,12 @@
-// 介面：串接設定、授權、同步、瀏覽與範例筆記。
+// 介面：串接設定、授權、同步與瀏覽。
 import { loadAuth } from './auth.js';
-import { showCatalog } from './browse.js';
+import { initBrowse, refreshBrowse, showCatalog } from './browse.js';
 import { RootError, scanCatalog } from './catalog.js';
 import { config } from './config.js';
 import { parseFolderInput } from './folder-input.js';
-import { openNote } from './reader.js';
-import { prepareSampleNote, sampleNote } from './sample-note.js';
-import { getSetting, setSetting } from './store.js';
+import { leaveDownload, loadRecords, noteState, openEntry, setupDownloads } from './downloads.js';
+import { getSetting, onStorageBlocked, openStorage, setSetting } from './store.js';
+import { watchForUpdates } from './update.js';
 
 const element = (id) => document.getElementById(id);
 const folderInput = element('folder-input');
@@ -20,7 +20,7 @@ let loadingAuth = false;
 let folderId = ''; // 設定的筆記根資料夾
 let catalog = null; // 上次完整掃描成功的目錄
 let token = null; // { value, expiresAt }，只放在記憶體
-let wantScan = false; // 登入成功後要執行掃描
+const afterSignIn = new Set(); // 登入成功後要接著做的事
 let running = null; // 進行中掃描的 AbortController
 
 function updateButtons() {
@@ -44,6 +44,7 @@ function renderLibrary() {
 }
 
 function showLibrary() {
+  leaveDownload();
   element('setup').hidden = true;
   element('library').hidden = false;
   renderLibrary();
@@ -54,6 +55,7 @@ function showSetup() {
   element('cancel-setup').hidden = !folderId;
   if (folderId) folderInput.value = folderId;
   show('input-error', '');
+  leaveDownload();
   element('library').hidden = true;
   element('setup').hidden = false;
 }
@@ -127,7 +129,16 @@ async function runScan() {
   }
 }
 
+const validToken = () => (token && Date.now() < token.expiresAt ? token.value : null);
+
 /** 必須由點擊事件直接呼叫，中途不得 await，否則 iOS 會擋下登入彈窗。 */
+function signIn(then) {
+  show('auth-status', '');
+  token = null;
+  afterSignIn.add(then);
+  auth.signIn();
+}
+
 function requestSync() {
   if (running) return;
   show('auth-status', '');
@@ -135,21 +146,26 @@ function requestSync() {
     show('sync-status', '目前離線，請連上網路後再同步。');
     return;
   }
-  if (token && Date.now() < token.expiresAt) {
-    runScan();
-    return;
-  }
-  token = null;
-  wantScan = true;
-  auth.signIn();
+  if (validToken()) runScan();
+  else signIn(scanAfterSignIn);
+}
+
+function scanAfterSignIn() {
+  if (!running) runScan();
 }
 
 function onToken(value, expiresIn) {
   // 提早一分鐘視為過期，避免掃描途中失效。
   token = { value, expiresAt: Date.now() + (expiresIn - 60) * 1000 };
-  if (!wantScan || running) return;
-  wantScan = false;
-  runScan();
+  show('auth-status', '');
+  const tasks = [...afterSignIn];
+  afterSignIn.clear();
+  for (const task of tasks) task(value);
+}
+
+function onSignInError(message) {
+  afterSignIn.clear();
+  show('auth-status', message);
 }
 
 async function startAuth() {
@@ -160,11 +176,11 @@ async function startAuth() {
   loadingAuth = true;
   show('gis-status', '正在載入 Google 登入…');
   try {
-    auth = await loadAuth(config, { onToken, onError: (message) => show('auth-status', message) });
+    auth = await loadAuth(config, { onToken, onError: onSignInError });
     show('gis-status', '');
     updateButtons();
   } catch {
-    show('gis-status', '無法載入 Google 登入（可能處於離線狀態）。已保存的目錄與範例筆記仍可使用。');
+    show('gis-status', '無法載入 Google 登入（可能處於離線狀態）。已保存的目錄與已下載的筆記仍可使用。');
   } finally {
     loadingAuth = false;
   }
@@ -191,33 +207,40 @@ syncButton.addEventListener('click', requestSync);
 reauthButton.addEventListener('click', requestSync);
 element('open-settings').addEventListener('click', showSetup);
 element('cancel-setup').addEventListener('click', showLibrary);
-element('open-sample').addEventListener('click', () => openNote(sampleNote));
-
-async function startNote() {
-  try {
-    await prepareSampleNote();
-    element('open-sample').disabled = false;
-    show('note-status', '可離線閱讀');
-  } catch {
-    show('note-status', '無法準備離線內容。請連上網路後重新開啟。');
-  }
-}
+setupDownloads({
+  onChange: refreshBrowse,
+  session: {
+    token: validToken,
+    expire: (value) => { if (token?.value === value) token = null; },
+    ready: () => Boolean(auth),
+    load: startAuth,
+    signIn,
+  },
+});
+initBrowse({ onOpen: openEntry, stateOf: noteState });
 
 // 只讀裝置上的資料就顯示目錄，不等待網路或登入。
 // 裝置儲存不回應時，仍要能設定與同步。
 const fallback = setTimeout(showSetup, 1000);
-Promise.all([getSetting('folderId'), getSetting('catalog')]).then(([savedId, savedCatalog]) => {
-  clearTimeout(fallback);
-  if (folderId) return; // 使用者已經另外設定
-  folderId = savedId ?? '';
-  catalog = savedCatalog ?? null;
-  if (folderId) showLibrary();
-  else showSetup();
-}).catch(() => {
-  clearTimeout(fallback);
-  if (!folderId) showSetup();
+onStorageBlocked((blocked) => {
+  if (blocked) clearTimeout(fallback);
+  show('storage-status', blocked ? '請關閉其他開啟中的 MyWebDBMS 分頁或視窗，才能完成資料更新。' : '');
 });
+openStorage()
+  .then(() => Promise.all([getSetting('folderId'), getSetting('catalog'), loadRecords()]))
+  .then(([savedId, savedCatalog]) => {
+    clearTimeout(fallback);
+    if (folderId) return; // 使用者已經另外設定
+    folderId = savedId ?? '';
+    catalog = savedCatalog ?? null;
+    if (folderId) showLibrary();
+    else showSetup();
+  })
+  .catch(() => {
+    clearTimeout(fallback);
+    if (!folderId) showSetup();
+  });
 
 window.addEventListener('online', startAuth);
-startNote();
+watchForUpdates().catch(() => {}); // 無法安裝時下次開啟再試
 startAuth();

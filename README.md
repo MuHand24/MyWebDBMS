@@ -1,8 +1,8 @@
 # MyWebDBMS
 
-在手機、平板與電腦上離線閱讀放在 Google Drive 的 HTML 筆記。目前可以設定筆記根資料夾、同步目錄並離線瀏覽分類；筆記的下載與閱讀尚未支援，只能閱讀附帶的範例筆記。規格見 `docs/specs/mywebdbms-v1.md`。
+在手機、平板與電腦上離線閱讀放在 Google Drive 的 HTML 筆記。目前可以設定筆記根資料夾、同步目錄、離線瀏覽分類，以及下載並閱讀筆記；已下載的筆記不需登入或網路。已下載筆記的更新尚未支援。規格見 `docs/specs/mywebdbms-v1.md`。
 
-上線網站是純靜態檔案（`index.html`、`app.css`、`sw.js`、`manifest.webmanifest`、`js/`、`icons/`、`sample-note/`），不需建置，可由 GitHub Pages 從 repo 根目錄直接提供。`tests/`、`package.json` 與 `playwright.config.js` 只供開發使用。
+上線網站是純靜態檔案（`index.html`、`app.css`、`sw.js`、`manifest.webmanifest`、`js/`、`icons/`），不需建置，可由 GitHub Pages 從 repo 根目錄直接提供。`tests/`、`package.json` 與 `playwright.config.js` 只供開發使用。
 
 ## 安裝開發環境
 
@@ -22,9 +22,19 @@ npm run start:fake   # 假的 Google 服務，埠 8001
 npm start            # 正式設定，連到 Google，埠 8000
 ```
 
-開啟終端機顯示的網址。首次開啟時貼上筆記根資料夾的連結或 ID；假服務模式會顯示可輸入的假資料夾 ID。埠號被占用時可改用 `npm start -- --port 8080`。
+開啟終端機顯示的網址。首次開啟時貼上筆記根資料夾的連結或 ID；假服務模式會顯示可輸入的假資料夾 ID，裡面附有一份範例筆記（`tests/fake_note/`）。埠號被占用時可改用 `npm start -- --port 8080`。
 
 使用真實 Google 帳號時，在 `js/config.js` 的 `clientId` 填入 OAuth Client ID；本機與正式網站使用不同的 Client ID。
+
+## 修改主程式之後
+
+主程式（`sw.js` 的 `SHELL_FILES` 與 `sw.js` 本身）以整組版本快取。任何一個檔案有變動，commit 前都要更新版本：
+
+```sh
+npm run shell:update
+```
+
+忘記時 `npm test` 會失敗。新增主程式檔案時，也要加入 `SHELL_FILES`。部署後，使用者開啟 App 或回到前景時會看到「有新版本」，按「重新載入」才換新版。
 
 ## 測試
 

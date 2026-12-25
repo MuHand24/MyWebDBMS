@@ -1,19 +1,13 @@
 // 工作單 03：首次設定與瀏覽分類。
-import { test, expect, entryNames, folderField, saveButton, setup, syncButton } from './fixtures.js';
+import { test, expect, entryNames, noteState, folderField, saveButton, setup, syncButton,
+  fastForwardUntil, persistent, status, synced } from './fixtures.js';
 import { entry, FAKE_ROOT_ID, FAKE_TOKEN } from './server.js';
 
 const ROOT_NAMES = ['<b>不是粗體</b>', '程式筆記', '旅行 清單'];
-const status = (page) => page.locator('#sync-status');
 const syncedAt = (page) => page.locator('#synced-at');
 const reauthButton = (page) => page.getByRole('button', { name: '重新授權' });
 const openCategory = (page, name) => page.locator('#entries').getByRole('button', { name }).click();
 const gisRequests = (page) => page.evaluate(() => window.gisRequests ?? 0);
-
-async function synced(page, site, value) {
-  await page.goto(site.url);
-  await setup(page, value);
-  await expect(status(page)).toHaveText('同步完成。');
-}
 
 async function resync(page) {
   await syncButton(page).click();
@@ -78,9 +72,10 @@ for (const [label, prepare, value, message] of [
 ]) {
   test(`root folder problem is explained: ${label}`, async ({ page, site, google }) => {
     prepare(google);
+    await page.clock.install(); // 暫時性錯誤會重試，跳過等待
     await page.goto(site.url);
     await setup(page, value);
-    await expect(status(page)).toContainText(message);
+    await fastForwardUntil(page, status(page), message);
     await expect(syncedAt(page)).toContainText('尚未同步');
     expect(google.listed()).toEqual([]); // 確認資料夾之前不掃描
   });
@@ -94,14 +89,12 @@ test('tree is browsed level by level and folder notes are not expanded', async (
   await expect(page.locator('#entries b')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '返回上層' })).toBeHidden();
   await expect(page.locator('#notice')).toBeEmpty();
-  // 筆記還不能開啟：不是按鈕，且有說明。
-  await expect(page.locator('#entries').getByRole('button', { name: '旅行 清單' })).toHaveCount(0);
-  await expect(page.getByText('筆記的下載與閱讀尚未支援')).toBeVisible();
+  await expect(noteState(page, '旅行 清單')).toHaveText('未下載');
 
   await openCategory(page, '程式筆記');
   await expect(entryNames(page)).toHaveText(['進階', '手冊']);
   await expect(page.locator('#entries li').nth(1)).toContainText('筆記');
-  await expect(page.locator('#entries').getByRole('button', { name: '手冊' })).toHaveCount(0);
+  await expect(noteState(page, '手冊')).toHaveText('未下載');
 
   await openCategory(page, '進階');
   await expect(entryNames(page)).toHaveText(['ch2', 'ch10']);
@@ -246,8 +239,8 @@ for (const [label, fault, message] of [
     await page.clock.fastForward('05:00');
     google.files.push(entry('n1', '新增一.html', 'code'), entry('n2', '新增二.html', 'code'), entry('n3', '新增.html', FAKE_ROOT_ID));
     google.fault = fault;
-    await resync(page);
-    await expect(status(page)).toContainText(message);
+    await syncButton(page).click();
+    await fastForwardUntil(page, status(page), message);
     await expect(status(page)).toContainText('原有的目錄保持不變');
     for (let round = 0; round < 2; round += 1) {
       await expect(syncedAt(page)).toHaveText(before);
@@ -365,17 +358,17 @@ test('a hung request times out instead of syncing forever', async ({ page, site,
   await syncButton(page).click();
   await expect.poll(() => google.listed()).toContain('deep');
   await expect(syncButton(page)).toBeDisabled();
-  await page.clock.fastForward(21_000);
-  await expect(status(page)).toContainText('太久沒有回應');
+  await fastForwardUntil(page, status(page), '太久沒有回應');
   await expect(syncButton(page)).toBeEnabled();
   await expect(entryNames(page)).toHaveText(ROOT_NAMES);
 });
 
 test('a lost connection is explained and keeps the catalog', async ({ page, site, google }) => {
+  await page.clock.install();
   await synced(page, site);
   await google.stop();
-  await resync(page);
-  await expect(status(page)).toContainText('無法連線到 Google Drive');
+  await syncButton(page).click();
+  await fastForwardUntil(page, status(page), '無法連線到 Google Drive');
   await expect(entryNames(page)).toHaveText(ROOT_NAMES);
 });
 
@@ -402,20 +395,17 @@ test('a token without the read permission is not reused', async ({ page, site, g
   expect(await gisRequests(page)).toBe(2);
 });
 
-test('the saved catalog is browsable after an offline relaunch', async ({ playwright, browserName, site, google }, testInfo) => {
-  const launch = () => playwright[browserName].launchPersistentContext(testInfo.outputPath('profile'));
-  let context = await launch();
-  try {
-    const first = await context.newPage();
+test('the saved catalog is browsable after an offline relaunch', async ({ playwright, browserName, site, google }) => {
+  await persistent({ playwright, browserName }, async (launch) => {
+    const first = await launch();
     await synced(first, site);
     const before = await syncedAt(first).textContent();
     expect(before).toContain('上次同步：');
-    await context.close();
+    await first.evaluate(() => navigator.serviceWorker.ready); // 主程式已整組快取
 
+    const page = await launch();
     await site.stop();
     await google.stop();
-    context = await launch();
-    const page = await context.newPage();
     await page.goto(site.url);
     await expect(syncedAt(page)).toHaveText(before);
     await expect(entryNames(page)).toHaveText(ROOT_NAMES);
@@ -424,9 +414,7 @@ test('the saved catalog is browsable after an offline relaunch', async ({ playwr
     await expect(entryNames(page)).toHaveText(['ch2', 'ch10']);
     await expect(page.locator('#gis-status')).toContainText('無法載入 Google 登入');
     await expect(syncButton(page)).toBeDisabled();
-  } finally {
-    await context.close();
-  }
+  });
 });
 
 test('the catalog shows without waiting for google', async ({ page, site, google }) => {
@@ -464,36 +452,6 @@ test('the token is never stored or put in an address', async ({ page, site, goog
   // 假 GIS 的程式含有 token，但它不在任何儲存中。
   expect(stored).not.toContain(FAKE_TOKEN);
   for (const request of google.requests) expect(request.path + request.search).not.toContain(FAKE_TOKEN);
-});
-
-test('an installed app keeps its folder and sample note after updating', async ({ page, site, google }) => {
-  site.changes['sw.js'] = (body) => body.replace("'shell-v2'", "'shell-v1'");
-  await page.goto(site.url);
-  await expect(page.getByRole('button', { name: '開啟範例筆記' })).toBeEnabled();
-  // 原型版本只在版本 1 的 settings 裡存了 folderId。
-  await expect(folderField(page)).toBeVisible();
-  await page.evaluate((rootId) => new Promise((resolve) => {
-    indexedDB.open('mywebdbms', 1).onsuccess = ({ target }) => {
-      const transaction = target.result.transaction('settings', 'readwrite');
-      transaction.objectStore('settings').put(rootId, 'folderId');
-      transaction.oncomplete = () => { target.result.close(); resolve(); };
-    };
-  }), FAKE_ROOT_ID);
-
-  delete site.changes['sw.js'];
-  await page.reload();
-  await expect.poll(() => page.evaluate(async () => (await caches.keys()).filter((name) => name.startsWith('shell-'))))
-    .toEqual(['shell-v2']);
-  await expect(syncedAt(page)).toContainText('尚未同步');
-  await resync(page);
-  await expect(entryNames(page)).toHaveText(ROOT_NAMES);
-
-  await site.stop();
-  await google.stop();
-  await page.reload();
-  await expect(entryNames(page)).toHaveText(ROOT_NAMES);
-  await page.getByRole('button', { name: '開啟範例筆記' }).click();
-  await expect(page.frameLocator('#reader iframe').getByRole('heading', { level: 1 })).toHaveText('範例筆記：第一頁');
 });
 
 test('long names wrap on a phone and controls are large enough', async ({ page, site, google }) => {

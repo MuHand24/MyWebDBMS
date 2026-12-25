@@ -4,21 +4,24 @@ const collator = new Intl.Collator('zh-Hant', { numeric: true });
 
 let catalog = null;
 let path = []; // 由根資料夾之下到目前分類的 { id, name }
+let notes = { onOpen: () => {}, stateOf: () => '' };
 
 const displayName = ({ name, type }) => (type === 'file-note' ? name.replace(/(?<=.)\.html?$/i, '') : name);
 
 function row({ entry, label }) {
   const item = document.createElement('li');
   const isCategory = entry.type === 'category';
-  const box = document.createElement(isCategory ? 'button' : 'div');
+  const box = document.createElement('button');
+  box.type = 'button';
   box.className = isCategory ? 'entry category' : 'entry note';
-  if (isCategory) {
-    box.type = 'button';
-    box.addEventListener('click', () => {
-      path.push({ id: entry.id, name: entry.name });
-      render();
-    });
-  }
+  box.addEventListener('click', () => {
+    if (!isCategory) {
+      notes.onOpen(entry, label);
+      return;
+    }
+    path.push({ id: entry.id, name: entry.name });
+    render();
+  });
   const kind = document.createElement('span');
   kind.className = 'kind';
   kind.textContent = isCategory ? '分類' : '筆記';
@@ -26,6 +29,12 @@ function row({ entry, label }) {
   name.className = 'name';
   name.textContent = label;
   box.append(kind, name);
+  if (!isCategory) {
+    const state = document.createElement('span');
+    state.className = 'state';
+    state.textContent = notes.stateOf(entry.id);
+    box.append(state);
+  }
   item.append(box);
   return item;
 }
@@ -49,7 +58,15 @@ function render() {
       || collator.compare(a.label, b.label));
   element('entries').replaceChildren(...rows.map(row));
   element('empty').hidden = rows.length > 0;
-  element('note-hint').hidden = rows.every(({ entry }) => entry.type === 'category');
+}
+
+export function initBrowse(handlers) {
+  notes = handlers;
+}
+
+/** 下載狀態改變時重畫清單。 */
+export function refreshBrowse() {
+  render();
 }
 
 /** 換上新的目錄；目前所在的分類仍存在時留在原處。 */

@@ -1,8 +1,11 @@
 // 本機伺服器與假的 Google 服務，只供開發與測試使用。
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stamp } from './shell.js';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const BASE_PATH = '/MyWebDBMS/';
@@ -37,6 +40,32 @@ export function entry(id, name, parent, extra = {}) {
   };
 }
 
+const MEDIA_TYPES = {
+  html: 'text/html',
+  htm: 'text/html',
+  css: 'text/css',
+  js: 'text/javascript',
+  json: 'application/json',
+  txt: 'text/plain',
+  png: 'image/png',
+};
+
+/** 範例筆記（tests/fake_note/）在假 Drive 裡的資料夾筆記。 */
+export function sampleNoteFiles(externalOrigin = 'https://example.com', parent = FAKE_ROOT_ID) {
+  const directory = path.join(ROOT, 'tests/fake_note');
+  return [
+    entry('demo', '範例筆記/', parent),
+    ...fs.readdirSync(directory).map((name) => entry(`demo-${name.replace('.', '-')}`, name, 'demo', {
+      mimeType: MEDIA_TYPES[name.split('.').pop()],
+      content: fs.readFileSync(path.join(directory, name), 'utf8').replaceAll('https://example.com', externalOrigin),
+    })),
+  ];
+}
+
+/** 沒有指定內容的檔案，給一頁以檔名為標題的 HTML。 */
+const contentOf = (file) => file.content
+  ?? `<!DOCTYPE html><meta charset="utf-8"><title>${file.name}</title><h1>${file.name}</h1>`;
+
 const defaultFiles = () => [
   entry(FAKE_ROOT_ID, '我的筆記/'),
   entry('code', '程式筆記/', FAKE_ROOT_ID),
@@ -69,10 +98,16 @@ class Server {
       let status, headers, body;
       try {
         if (request.method !== 'GET' && request.method !== 'OPTIONS') [status, headers, body] = [501, {}, ''];
-        else [status, headers, body] = await respond(request);
+        else [status, headers, body] = await respond(request, response);
       } catch (error) {
         console.error(error);
         [status, headers, body] = [500, {}, String(error)];
+      }
+      // 內容是函式時，由它自行決定如何分段送出。
+      if (typeof body === 'function') {
+        response.writeHead(status, headers);
+        body(response);
+        return;
       }
       response.writeHead(status, { 'Content-Length': Buffer.byteLength(body), ...headers });
       response.end(body);
@@ -105,15 +140,20 @@ export class FakeGoogle extends Server {
   forbiddenReason = 'accessNotConfigured';
   pageSize = 2;
   files = defaultFiles();
-  // 指定某些請求出錯：回傳 HTTP 狀態、'hang'（不回應）或 null（照常）。
+  // 指定某些請求出錯。回傳 null 照常，或：HTTP 狀態、'hang'（不回應），
+  // { status, reason, headers }；檔案內容另有 'drop'（傳一半斷線）、'short'（少一個位元組）、
+  // { stream(response, content) }（自行分段送出）。
   fault = () => null;
+  attempts = new Map(); // 檔案 ID -> 下載內容的次數
+  active = 0;
+  maxActive = 0; // 同時處理中的 Drive 請求最高數
   // 回傳 Promise 時，該請求等它完成才回應。
   delay = () => null;
   #gate = Promise.resolve();
   #openGate = () => {};
 
   constructor() {
-    super((request) => this.#respond(request));
+    super((request, response) => this.#respond(request, response));
   }
 
   // 讓 GIS script 暫停回應，直到 releaseGis()。
@@ -130,7 +170,7 @@ export class FakeGoogle extends Server {
     await super.stop();
   }
 
-  async #respond(request) {
+  async #respond(request, response) {
     const url = new URL(request.url, this.origin);
     if (url.pathname === '/gsi/client') {
       await this.#gate;
@@ -143,12 +183,16 @@ export class FakeGoogle extends Server {
     const cors = {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Headers': 'Authorization',
+      'Access-Control-Expose-Headers': 'Retry-After',
       'Cache-Control': 'no-store',
     };
     if (request.method === 'OPTIONS') return [204, cors, ''];
 
     const { authorization } = request.headers;
     this.requests.push({ path: url.pathname, search: url.search, authorization });
+    this.active += 1;
+    this.maxActive = Math.max(this.maxActive, this.active);
+    response.once('close', () => { this.active -= 1; });
 
     const reply = (status, data) => [
       status,
@@ -164,14 +208,28 @@ export class FakeGoogle extends Server {
     // 只接受 App 應該用到的參數；沒有要求的欄位一律不回傳。
     const [, fileId] = route;
     const params = url.searchParams;
+    if (fileId && params.has('alt')) return this.#media(fileId, params, cors, fail);
     const allowed = fileId ? ['fields'] : ['q', 'fields', 'pageSize', 'pageToken'];
     if ([...params.keys()].some((key) => !allowed.includes(key))) return fail(400, 'badParameter');
-    const known = ['id', 'name', 'mimeType', 'modifiedTime', 'trashed', 'parents'];
+    const known = ['id', 'name', 'mimeType', 'modifiedTime', 'trashed', 'parents', 'md5Checksum', 'size'];
     const shape = fileId ? /^()([A-Za-z0-9,]+)$/ : /^(nextPageToken,)?files\(([A-Za-z0-9,]+)\)$/;
     const [, paged, list] = shape.exec(params.get('fields') ?? '') ?? [];
     const wanted = list?.split(',');
     if (!wanted || wanted.some((key) => !known.includes(key))) return fail(400, 'badFields');
-    const pick = (file) => Object.fromEntries(wanted.map((key) => [key, file[key]]));
+    // 和 Drive 一樣，只有一般檔案有 size 與 md5Checksum，size 是字串。
+    const computed = (file) => {
+      if (file.mimeType.startsWith('application/vnd.google-apps.')) return file;
+      const content = contentOf(file);
+      return {
+        ...file,
+        size: String(file.size ?? Buffer.byteLength(content)),
+        md5Checksum: createHash('md5').update(content).digest('hex'),
+      };
+    };
+    const pick = (file) => {
+      const full = computed(file);
+      return Object.fromEntries(wanted.map((key) => [key, full[key]]));
+    };
 
     let info = { kind: 'get', id: fileId };
     if (!fileId) {
@@ -183,8 +241,7 @@ export class FakeGoogle extends Server {
 
     await this.delay(info);
     const fault = this.fault(info);
-    if (fault === 'hang') return new Promise(() => {});
-    if (fault) return fail(fault, fault === 403 ? this.forbiddenReason : 'fakeError');
+    if (fault) return this.#failure(fault, cors, fail);
 
     if (info.kind === 'get') {
       const file = this.files.find((item) => item.id === info.id);
@@ -195,6 +252,39 @@ export class FakeGoogle extends Server {
     const data = { files: children.slice(info.start, end).map(pick) };
     if (paged && end < children.length) data.nextPageToken = String(end);
     return reply(200, data);
+  }
+
+  #failure(fault, cors, fail) {
+    if (fault === 'hang') return new Promise(() => {});
+    if (typeof fault === 'number') return fail(fault, fault === 403 ? this.forbiddenReason : 'fakeError');
+    const [status, headers, body] = fail(fault.status, fault.reason ?? 'fakeError');
+    return [status, { ...headers, ...fault.headers }, body];
+  }
+
+  async #media(id, params, cors, fail) {
+    if (params.get('alt') !== 'media' || [...params.keys()].length !== 1) return fail(400, 'badParameter');
+    const attempt = (this.attempts.get(id) ?? 0) + 1;
+    this.attempts.set(id, attempt);
+    const info = { kind: 'media', id, attempt };
+    await this.delay(info);
+    const file = this.files.find((item) => item.id === id);
+    const content = Buffer.from(file ? contentOf(file) : '');
+    const headers = { ...cors, 'Content-Type': file?.mimeType ?? 'text/plain' };
+
+    const fault = this.fault(info);
+    if (fault === 'short') return [200, headers, content.subarray(0, -1)];
+    if (fault === 'drop') {
+      return [200, { ...headers, 'Content-Length': content.length }, (response) => {
+        response.write(content.subarray(0, Math.floor(content.length / 2)), () => response.destroy());
+      }];
+    }
+    if (fault?.stream) {
+      return [200, { ...headers, 'Content-Length': content.length }, (response) => fault.stream(response, content)];
+    }
+    if (fault) return this.#failure(fault, cors, fail);
+    if (!file) return fail(404, 'notFound');
+    if (file.mimeType.startsWith('application/vnd.google-apps.')) return fail(403, 'fileNotDownloadable');
+    return [200, headers, content];
   }
 
   /** 已收到的清單請求所查詢的資料夾 ID（每一頁一筆）。 */
@@ -216,10 +306,32 @@ export class Recorder extends Server {
   }
 }
 
+const history = new Map();
+
+/** git 裡某一版的檔案。結果記下來，避免同步呼叫 git 拖慢回應。 */
+function fromHistory(revision, name) {
+  const key = `${revision}:${name}`;
+  if (!history.has(key)) {
+    try {
+      history.set(key, execFileSync('git', ['show', key], { cwd: ROOT, stdio: ['ignore', 'pipe', 'ignore'] }));
+    } catch {
+      history.set(key, null);
+    }
+  }
+  return history.get(key);
+}
+
 /** 以子路徑提供網站。給了 google 時，改寫回應內容讓 App 連到假服務。 */
 export class Site extends Server {
+  // 以下兩者模擬部署了不同的內容：版本隨之改變。
   changes = {}; // 檔名 -> 對內容做的改寫函式
+  revision = null; // 給定 git commit 時，改為部署那一版的網站
+  // 以下模擬部署或傳輸出了問題：版本不反映。
+  corrupt = {}; // 檔名 -> 對送出內容做的改寫函式
   truncated = new Set(); // 這些檔案只送出一部分就斷線
+  // 回傳 Promise 時，該檔案等它完成才回應。
+  delay = () => null;
+  served = []; // 收到請求的檔名
 
   constructor({ google = null, externalOrigin = null, clientId = FAKE_CLIENT_ID } = {}) {
     super((request) => this.#respond(request));
@@ -234,28 +346,44 @@ export class Site extends Server {
     return this;
   }
 
-  #respond(request) {
+  async #respond(request) {
     // 不解碼也不正規化路徑：編碼過的 `..` 只會是不存在的檔名。
     const requested = request.url.split(/[?#]/)[0];
     const missing = [404, { 'Content-Type': 'text/plain' }, 'not found'];
     if (!requested.startsWith(BASE_PATH)) return missing;
     const name = requested.slice(BASE_PATH.length) || 'index.html';
     if (name.includes('..') || !(SITE_FILES.has(name) || SITE_DIRS.some((dir) => name.startsWith(dir)))) return missing;
-    const file = path.join(ROOT, name);
-    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return missing;
-
-    let body = fs.readFileSync(file, 'utf8');
-    const binary = path.extname(file) === '.png';
-    if (binary) body = fs.readFileSync(file);
-    else if (this.google) body = this.#rewrite(name, body);
-    if (Object.hasOwn(this.changes, name)) body = this.changes[name](body);
+    this.served.push(name);
+    await this.delay(name);
+    let body = this.#deployed(name);
+    if (body === null) return missing;
+    if (name === 'sw.js' && !this.revision) body = stamp(body, (file) => this.#deployed(file));
+    if (Object.hasOwn(this.corrupt, name)) body = this.corrupt[name](body);
 
     const headers = {
-      'Content-Type': CONTENT_TYPES[path.extname(file)] ?? 'application/octet-stream',
+      'Content-Type': CONTENT_TYPES[path.extname(name)] ?? 'application/octet-stream',
       'Cache-Control': 'no-cache',
     };
     if (this.truncated.has(name)) headers['Content-Length'] = Buffer.byteLength(body) + 100;
     return [200, headers, body];
+  }
+
+  /** 目前部署的某個檔案內容；沒有這個檔案時回傳 null。 */
+  #deployed(name) {
+    let body;
+    if (this.revision) {
+      body = fromHistory(this.revision, name);
+      if (body === null) return null;
+    } else {
+      const file = path.join(ROOT, name);
+      if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return null;
+      body = fs.readFileSync(file);
+    }
+    if (path.extname(name) !== '.png') {
+      body = body.toString('utf8');
+      if (this.google) body = this.#rewrite(name, body);
+    }
+    return Object.hasOwn(this.changes, name) ? this.changes[name](body) : body;
   }
 
   #rewrite(name, body) {

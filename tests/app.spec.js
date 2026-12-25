@@ -1,18 +1,16 @@
-import { test, expect, entryNames, folderField, saveButton, setup, syncButton } from './fixtures.js';
+// 首次設定、登入、安裝到主畫面與離線啟動。
+import {
+  test, expect, back, entryNames, folderField, noteFrame, noteHeading, noteState, openNote, persistent, row,
+  saveButton, setup, status, synced, syncButton,
+} from './fixtures.js';
 import { FAKE_ROOT_ID, FAKE_TOKEN, Site } from './server.js';
 
-const sampleButton = (page) => page.getByRole('button', { name: '開啟範例筆記' });
-const ROOT_NAMES = ['<b>不是粗體</b>', '程式筆記', '旅行 清單'];
+const ROOT_NAMES = ['<b>不是粗體</b>', '程式筆記', '旅行 清單', '範例筆記'];
 
-async function openSample(page) {
-  await sampleButton(page).click();
-  return page.frameLocator('#reader iframe');
-}
-
-/** 開啟假筆記，確認本機 CSS、JS 與兩頁跳轉，再返回清單。 */
+/** 範例筆記的本機 CSS、JS 與兩頁跳轉。 */
 async function checkNotePages(page) {
-  const note = await openSample(page);
-  const heading = note.getByRole('heading', { level: 1 });
+  const heading = noteHeading(page);
+  const note = noteFrame(page);
   await expect(heading).toHaveText('範例筆記：第一頁');
   await expect(heading).toHaveCSS('color', 'rgb(11, 94, 130)');
   await expect(note.locator('[data-check=local-css]')).toHaveText('正常');
@@ -26,12 +24,12 @@ async function checkNotePages(page) {
   await note.getByRole('link', { name: '回到第一頁' }).click();
   await expect(heading).toHaveText('範例筆記：第一頁');
 
-  await page.getByRole('button', { name: '返回' }).click();
+  await back(page);
   await expect(page.locator('#reader iframe')).toHaveCount(0);
-  await expect(sampleButton(page)).toBeVisible();
+  await expect(row(page, '範例筆記')).toBeVisible();
 }
 
-test('login waits for GIS then lists the first level', async ({ page, site, google }) => {
+test('login waits for GIS then lists the first level', async ({ page, site, google, sample }) => {
   google.holdGis();
   await page.goto(site.url, { waitUntil: 'domcontentloaded' });
   await expect(saveButton(page)).toBeDisabled();
@@ -47,9 +45,7 @@ test('login waits for GIS then lists the first level', async ({ page, site, goog
 });
 
 test('folder id is remembered on the device', async ({ page, site }) => {
-  await page.goto(site.url);
-  await setup(page);
-  await expect(entryNames(page)).toHaveCount(3);
+  await synced(page, site);
   await page.reload();
   await page.getByRole('button', { name: '設定' }).click();
   await expect(folderField(page)).toHaveValue(FAKE_ROOT_ID);
@@ -72,7 +68,7 @@ test('expired token asks to sign in again', async ({ page, site, google }) => {
   google.fault = () => 401;
   await page.goto(site.url);
   await setup(page);
-  await expect(page.locator('#sync-status')).toContainText('授權已失效');
+  await expect(status(page)).toContainText('授權已失效');
   google.fault = () => null;
   await page.getByRole('button', { name: '重新授權' }).click();
   await expect(entryNames(page)).toHaveCount(3);
@@ -84,36 +80,17 @@ test('missing client id is explained', async ({ page, google, external }) => {
     await page.goto(site.url);
     await expect(page.locator('#auth-status')).toContainText('尚未設定 Client ID');
     await expect(saveButton(page)).toBeDisabled();
-    await checkNotePages(page);
   } finally {
     await site.stop();
   }
 });
 
-test('sample note works under a sub path', async ({ page, site }) => {
-  await page.goto(site.url);
-  await openSample(page);
-  await expect(page.locator('#reader iframe')).toHaveAttribute('src', `${site.url}viewer/sample/`);
-  await page.getByRole('button', { name: '返回' }).click();
-  await checkNotePages(page);
-});
-
-test('missing note file shows 404 without network', async ({ page, site }) => {
-  await page.goto(site.url);
-  const note = await openSample(page);
-  await note.getByRole('heading', { level: 1 }).waitFor();
-  const [status, body, csp] = await page.evaluate(async () => {
-    const response = await fetch('viewer/sample/no-such-file.html');
-    return [response.status, await response.text(), response.headers.get('content-security-policy')];
-  });
-  expect(status).toBe(404);
-  expect(body).toContain('找不到這個頁面或檔案');
-  expect(csp).toContain("default-src 'none'");
-});
-
-test('note CSP allows local and blocks external', async ({ page, site, external }) => {
-  await page.goto(site.url);
-  const note = await openSample(page);
+test('a note is served under a sub path and allows only its own resources', async ({ page, site, external, sample }) => {
+  await synced(page, site);
+  await openNote(page, sample);
+  const root = `${site.url}viewer/demo/`;
+  await expect(page.locator('#reader iframe')).toHaveAttribute('src', root);
+  const note = noteFrame(page);
   for (const check of ['local-css', 'local-js', 'eval', 'wasm']) {
     await expect(note.locator(`[data-check=${check}]`)).toHaveText('正常');
   }
@@ -121,7 +98,6 @@ test('note CSP allows local and blocks external', async ({ page, site, external 
     await expect(note.locator(`[data-check=${check}]`)).toHaveText('已封鎖');
   }
 
-  const root = `${site.url}viewer/sample/`;
   const own = [root, 'data:', 'blob:'];
   const expected = {
     'default-src': ["'none'"],
@@ -139,7 +115,7 @@ test('note CSP allows local and blocks external', async ({ page, site, external 
     'form-action': ["'none'"],
   };
   const sorted = (entries) => Object.fromEntries(entries.map(([key, values]) => [key, [...values].sort()]));
-  for (const name of ['', 'page2.html', 'style.css', 'script.js']) {
+  for (const name of ['', 'page2.html', 'style.css', 'script.js', 'no-such-file.html']) {
     const csp = await page.evaluate(
       async (url) => (await fetch(url)).headers.get('content-security-policy'),
       root + name,
@@ -155,6 +131,20 @@ test('note CSP allows local and blocks external', async ({ page, site, external 
   // 紀錄器本身收得到請求，但筆記的請求一個也沒抵達。
   await (await fetch(`${external.origin}/control`)).arrayBuffer();
   expect(external.paths).toEqual(['/control']);
+});
+
+test('missing note file shows 404 without network', async ({ page, site, sample }) => {
+  await synced(page, site);
+  await openNote(page, sample);
+  await noteHeading(page).waitFor();
+  const served = site.served.length;
+  const [code, body] = await page.evaluate(async () => {
+    const response = await fetch('viewer/demo/no-such-file.html');
+    return [response.status, await response.text()];
+  });
+  expect(code).toBe(404);
+  expect(body).toContain('找不到這個頁面或檔案');
+  expect(site.served.slice(served)).toEqual([]);
 });
 
 test('installable on the home screen', async ({ page, site }) => {
@@ -221,14 +211,13 @@ test('unmodified site points at google', async ({ browser }) => {
   }
 });
 
-test('offline relaunch still reads the note', async ({ playwright, browserName, site, google }, testInfo) => {
-  const launch = () => playwright[browserName].launchPersistentContext(testInfo.outputPath('profile'));
-  let context = await launch();
-  try {
-    const page = await context.newPage();
-    await page.goto(site.url);
-    await expect(sampleButton(page)).toBeEnabled();
-    await context.close();
+test('offline relaunch still reads a downloaded note', async ({ playwright, browserName, site, google, sample }) => {
+  await persistent({ playwright, browserName }, async (launch) => {
+    const page = await launch();
+    await synced(page, site);
+    await openNote(page, sample);
+    await back(page);
+    await expect(noteState(page, sample)).toHaveText('已下載');
 
     // 真的關掉伺服器，再重新啟動瀏覽器。
     await site.stop();
@@ -236,97 +225,56 @@ test('offline relaunch still reads the note', async ({ playwright, browserName, 
     await expect(fetch(site.url, { signal: AbortSignal.timeout(5000) }))
       .rejects.toMatchObject({ cause: { code: 'ECONNREFUSED' } });
 
-    context = await launch();
-    const offline = await context.newPage();
+    const offline = await launch();
     await offline.goto(site.url);
     await expect(offline.locator('#gis-status')).toContainText('無法載入 Google 登入');
-    await expect(saveButton(offline)).toBeDisabled();
+    await expect(syncButton(offline)).toBeDisabled();
+    await expect(noteState(offline, sample)).toHaveText('已下載');
+    await openNote(offline, sample);
     await checkNotePages(offline);
-  } finally {
-    await context.close();
-  }
+  });
 });
 
-test('redeployed app files take effect without reinstall', async ({ page, site }) => {
-  await page.goto(site.url);
-  await expect(sampleButton(page)).toBeEnabled();
-  await expect(saveButton(page)).toBeEnabled();
-  site.clientId = ''; // 模擬重新部署了不同內容的設定檔
-  await page.reload();
-  await expect(page.locator('#auth-status')).toContainText('尚未設定 Client ID');
-});
+test('hung network does not delay startup or a downloaded note', async ({ playwright, browserName, site, google, sample }) => {
+  await persistent({ playwright, browserName }, async (launch) => {
+    try {
+      const first = await launch();
+      await synced(first, site);
+      await openNote(first, sample);
 
-function redeploySampleNote(site) {
-  for (const name of ['index.html', 'page2.html']) {
-    site.changes[`sample-note/${name}`] = (body) => body.replaceAll('範例筆記：', '新版筆記：');
-  }
-}
-
-test('hung network does not delay the cached note', async ({ playwright, browserName, site, google }, testInfo) => {
-  test.setTimeout(60_000);
-  // 用持久設定檔：WebKit 的臨時 context 會在頁面關閉後丟掉頁面寫入的 Cache。
-  const launch = () => playwright[browserName].launchPersistentContext(testInfo.outputPath('profile'));
-  let context = await launch();
-  try {
-    const first = await context.newPage();
-    await first.goto(site.url);
-    await expect(sampleButton(first)).toBeEnabled({ timeout: 15_000 });
-    await context.close();
-
-    // 伺服器收下連線但不回應。
-    site.hang = true;
-    google.hang = true;
-    context = await launch();
-    const page = await context.newPage();
-    const started = performance.now();
-    await page.goto(site.url, { waitUntil: 'domcontentloaded' });
-    await expect(sampleButton(page)).toBeEnabled({ timeout: 20_000 });
-    const elapsed = (performance.now() - started) / 1000;
-    console.log(`網路懸住時的啟動時間（${browserName}）：${elapsed.toFixed(2)} 秒`);
-    await checkNotePages(page);
-    // 主程式只等一次 3 秒逾時，不逐層累加。
-    expect(elapsed).toBeLessThan(5.5);
-  } finally {
-    await site.stop();
-    await google.stop();
-    await context.close();
-  }
-});
-
-test('cached note updates in the background', async ({ page, site }) => {
-  await page.goto(site.url);
-  await expect(sampleButton(page)).toBeEnabled();
-  redeploySampleNote(site);
-  await page.reload();
-  await expect.poll(
-    () => page.evaluate(async () => (await (await fetch('viewer/sample/page2.html')).text()).includes('新版筆記')),
-    { timeout: 30_000 },
-  ).toBe(true);
-});
-
-test('interrupted update keeps the old note complete', async ({ page, site }) => {
-  await page.goto(site.url);
-  await expect(sampleButton(page)).toBeEnabled();
-  redeploySampleNote(site);
-  site.truncated.add('sample-note/page2.html');
-  await page.reload({ waitUntil: 'networkidle' }); // 背景更新的請求都已結束
-  await expect(sampleButton(page)).toBeEnabled();
-  await checkNotePages(page);
+      // 伺服器收下連線但不回應。
+      const page = await launch();
+      site.hang = true;
+      google.hang = true;
+      const started = performance.now();
+      await page.goto(site.url, { waitUntil: 'domcontentloaded' });
+      await openNote(page, sample);
+      await checkNotePages(page);
+      // 主程式只從快取回應，不等任何網路逾時。
+      expect((performance.now() - started) / 1000).toBeLessThan(3);
+    } finally {
+      // 先斷線，瀏覽器才不必等懸住的更新檢查。
+      await site.stop();
+      await google.stop();
+    }
+  });
 });
 
 for (const [label, openBody] of [
   ['never calls back', 'return {};'],
   ['throws', "throw new DOMException('broken', 'UnknownError');"],
 ]) {
-  test(`broken device storage blocks neither note nor login: ${label}`, async ({ page, site }) => {
+  test(`broken device storage blocks neither list nor login: ${label}`, async ({ page, site, sample }) => {
     await page.addInitScript({ content: `IDBFactory.prototype.open = function () { ${openBody} };` });
     const errors = [];
     page.on('pageerror', (error) => errors.push(error));
     await page.goto(site.url);
-    await checkNotePages(page);
     await setup(page);
-    await expect(entryNames(page)).toHaveCount(3);
+    await expect(entryNames(page)).toHaveCount(4);
     await expect(syncButton(page)).toBeEnabled();
+    // 無法保存就不下載，並說明原因。
+    await row(page, sample).click();
+    await expect(page.locator('#download-message')).toContainText('無法把筆記保存到裝置');
     expect(errors).toEqual([]);
   });
 }

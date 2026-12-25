@@ -1,30 +1,88 @@
-// 本機儲存：裝置上的設定與目錄。
-function open() {
+// 本機儲存：IndexedDB 裡的設定、目錄與筆記同步紀錄。
+const NAME = 'mywebdbms';
+const VERSION = 2; // 1：只有 settings；2：加上 notes
+const STORES = ['settings', 'notes'];
+const TIMEOUT_MS = 2000;
+const RECORD_TIMEOUT_MS = 10_000; // 寫入下載紀錄：放棄就等於整份白抓
+
+let blockedListener = () => {};
+/** 其他分頁占住舊版資料庫時呼叫 listener(true)，解除後呼叫 listener(false)。 */
+export function onStorageBlocked(listener) {
+  blockedListener = listener;
+}
+
+/**
+ * 開啟資料庫並做一次操作。裝置儲存可能永遠不回應，逾時就中止並當作失敗，
+ * 逾時之後不會再寫入。等待其他分頁關閉（blocked）期間不計時。
+ */
+function run(storeName, mode, action, timeout = TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open('mywebdbms', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('settings');
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
+    let expired = false;
+    let transaction = null;
+    let timer = null;
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        expired = true;
+        try { transaction?.abort(); } catch { /* 已經結束 */ }
+        reject(new Error('IndexedDB timeout'));
+      }, timeout);
+    };
+    const settle = (callback, value) => {
+      clearTimeout(timer);
+      callback(value);
+    };
+    arm();
+    let open;
+    try {
+      open = indexedDB.open(NAME, VERSION);
+    } catch (error) {
+      settle(reject, error);
+      return;
+    }
+    open.onupgradeneeded = () => {
+      // 只新增缺少的儲存區，原有的 folderId 與目錄保留。
+      for (const name of STORES) {
+        if (!open.result.objectStoreNames.contains(name)) open.result.createObjectStore(name);
+      }
+    };
+    open.onblocked = () => {
+      clearTimeout(timer);
+      blockedListener(true);
+    };
+    open.onerror = () => settle(reject, open.error);
+    open.onsuccess = () => {
+      const database = open.result;
+      database.onversionchange = () => database.close();
+      blockedListener(false);
+      if (expired) {
+        database.close();
+        return;
+      }
+      arm();
+      try {
+        transaction = database.transaction(storeName, mode);
+        const request = action(transaction.objectStore(storeName));
+        transaction.oncomplete = () => { database.close(); settle(resolve, request?.result); };
+        transaction.onabort = () => { database.close(); settle(reject, transaction.error); };
+      } catch (error) {
+        database.close();
+        settle(reject, error);
+      }
+    };
   });
 }
 
-async function run(mode, action) {
-  const database = await open();
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction('settings', mode);
-    const request = action(transaction.objectStore('settings'));
-    transaction.oncomplete = () => { database.close(); resolve(request.result); };
-    transaction.onabort = () => { database.close(); reject(transaction.error); };
-  });
-}
-
-// 裝置儲存可能永遠不回應，逾時就當作失敗，同步不會卡住。
-function withTimeout(promise) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('IndexedDB timeout')), 2000);
-    promise.then(resolve, reject).finally(() => clearTimeout(timer));
-  });
-}
-
-export const getSetting = (key) => withTimeout(run('readonly', (store) => store.get(key)));
-export const setSetting = (key, value) => withTimeout(run('readwrite', (store) => store.put(value, key)));
+/** 完成升級。啟動時先呼叫它，之後的讀取才不會排在被占住的升級後面逾時。 */
+export const openStorage = () => run('settings', 'readonly', () => null);
+export const getSetting = (key) => run('settings', 'readonly', (store) => store.get(key));
+export const setSetting = (key, value) => run('settings', 'readwrite', (store) => store.put(value, key));
+export const getNote = (id) => run('notes', 'readonly', (store) => store.get(id));
+export const getNotes = () => run('notes', 'readonly', (store) => store.getAll());
+export const putNote = (record) => run(
+  'notes',
+  'readwrite',
+  (store) => store.put(record, record.id),
+  RECORD_TIMEOUT_MS,
+);
+export const deleteNote = (id) => run('notes', 'readwrite', (store) => store.delete(id));
