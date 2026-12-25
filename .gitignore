@@ -1,5 +1,5 @@
-.venv/
 .playwright/
-__pycache__/
-.pytest_cache/
 test-results/
+node_modules/
+playwright-report/
+blob-report/
