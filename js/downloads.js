@@ -1,12 +1,13 @@
 // 開啟筆記：已下載的直接開啟；未下載的顯示等待畫面，下載完成後開啟。閱讀中可單獨更新該份筆記。
 import { config } from './config.js';
 import { createDownload, NoteError, revision } from './download.js';
-import { loadKeeps, setKeep } from './keep.js';
+import { forgetKeeps, loadKeeps, setKeep } from './keep.js';
 import { cleanUp, deletedKey, holdVersion, isStored } from './library.js';
 import {
   cancelOpen, noteDeleted, openNote, positionKey, readingNote, rememberList, restoreList, setupReader, showUpdate,
   versionChanged,
 } from './reader.js';
+import { addRecent, forgetRecent, loadRecent } from './recent.js';
 import { deleteNote, deleteSetting, getNote, getNotes, removeNote, setSetting } from './store.js';
 import { needsSignIn } from './sync.js';
 import { ensureControlled } from './update.js';
@@ -52,7 +53,7 @@ export function setupDownloads(options) {
 }
 
 async function refreshRecords() {
-  const [notes] = await Promise.all([getNotes(), loadKeeps().catch(() => {})]);
+  const [notes] = await Promise.all([getNotes(), loadKeeps().catch(() => {}), loadRecent().catch(() => {})]);
   records.clear();
   for (const record of notes) records.set(record.id, record);
   // 別處（批次同步或另一個分頁）已經下載好的，丟掉這裡停著的下載。
@@ -89,6 +90,26 @@ export function noteState(id) {
   const state = jobs.get(id)?.state;
   if (state === 'running') return '下載中';
   return state === 'auth' || state === 'signing' ? '已暫停' : '未下載';
+}
+
+/** 停止並丟掉所有未完成的下載與閱讀器裡的更新；已下載的版本不受影響。 */
+export async function stopDownloads() {
+  opening += 1;
+  cancelOpen();
+  const pending = [...jobs.values(), ...updates.values()].map((job) => job.download ?? job.job);
+  jobs.clear();
+  updates.clear();
+  if (viewing) backToList();
+  await Promise.all(pending.map((download) => download?.discard().catch(() => {})));
+  onChange();
+}
+
+/** 本機資料即將或已經清除：丟掉記憶體裡的紀錄、標記與最近開啟。不讀寫裝置。 */
+export function forgetRecords() {
+  records.clear();
+  forgetKeeps();
+  forgetRecent();
+  onChange();
 }
 
 /** 離開等待畫面；下載繼續進行，完成後不跳轉。 */
@@ -196,6 +217,7 @@ async function run(job, token) {
     }
     // 登入時沒有勾選唯讀權限：丟掉 token，重試時才能重新同意。
     if (error.reason === 'insufficientPermissions') session.expire(token);
+    job.full = error.name === 'QuotaExceededError';
     job.download = null;
     await download.discard().catch(() => {});
     if (jobs.get(job.id) === job && job.download === null) {
@@ -242,13 +264,13 @@ async function cancel(job) {
     : `「${job.title}」在取消前已經重新下載完成。`);
 }
 
-/** 刪除本機副本，連同閱讀位置與離線保留標記。不影響 Drive。 */
-export async function removeLocal(id) {
+/** 刪除本機副本，連同閱讀位置；unkeep 時一併取消它自己的離線保留。不影響 Drive。 */
+export async function removeLocal(id, { unkeep = true } = {}) {
   const job = jobs.get(id);
   jobs.delete(id);
   await job?.download?.discard().catch(() => {});
   const record = await getNote(id);
-  await setKeep(id, false);
+  if (unkeep) await setKeep(id, false);
   await deleteSetting(positionKey(id));
   if (record && !navigator.locks) {
     for (const name of [record.cacheName, ...(record.retired ?? []).map((old) => old.cacheName)]) {
@@ -294,15 +316,21 @@ async function openStored(id, title, reload = false) {
     return;
   }
   if (stale()) release();
-  else openNote({ id, title, cacheName: record.cacheName, release, warnings: record.warnings });
+  else if (await openNote({ id, title, cacheName: record.cacheName, release, warnings: record.warnings })) {
+    // 打開成功才算最近開啟。
+    await addRecent(id).then(() => {
+      onChange();
+      announce();
+    }).catch(() => {});
+  }
 }
 
 /** 閱讀器的「同步」：只更新這一份。必須由點擊事件直接呼叫。 */
 function syncNote({ id }) {
   const current = updates.get(id);
   if (current?.running) return;
-  const say = (message, action) => {
-    if (readingNote()?.id === id) showUpdate(message, action);
+  const say = (message, action, full) => {
+    if (readingNote()?.id === id) showUpdate(message, action, full);
   };
   if (!navigator.onLine) {
     say('目前離線，請連上網路後再同步。');
@@ -329,6 +357,7 @@ function syncNote({ id }) {
       // 開著的版本不是目前版本時，只需要「內容已更新」的提示。
       say(readingNote()?.cacheName === records.get(id)?.cacheName ? '已是最新版本。' : '');
     } catch (error) {
+      if (updates.get(id) !== task) return; // 已停止
       if (needsSignIn(error)) {
         session.expire(token);
         say('授權已失效，同步暫停。按「重新授權」後接續。', () => signInThen(run, say));
@@ -336,7 +365,7 @@ function syncNote({ id }) {
         updates.delete(id);
         await task.job.discard().catch(() => {});
         await recordsChanged();
-        say(errorMessage(error));
+        say(errorMessage(error), null, error.name === 'QuotaExceededError');
       }
     } finally {
       task.running = false;
@@ -398,6 +427,7 @@ function render(job) {
   show('download-message', job.message);
   element('download-retry').hidden = job.state !== 'failed';
   element('download-reauth').hidden = job.state !== 'auth' && job.state !== 'signing';
+  element('download-manage').hidden = job.state !== 'failed' || !job.full;
   element('download-cancel').hidden = job.state === 'failed' && !job.download; // 還有未完成的檔案就能取消
   if (job.state === 'running') renderProgress(job.progress);
   else {

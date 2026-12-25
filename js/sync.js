@@ -153,6 +153,7 @@ export function createNoteSync({
         updated: items.filter((item) => item.known && item.changed).length,
         downloaded: items.filter((item) => !item.known && item.changed).length,
         stopped: full && items.some((item) => !item.known && item.state === 'failed'),
+        full,
       };
     },
     /** 失敗清單。 */

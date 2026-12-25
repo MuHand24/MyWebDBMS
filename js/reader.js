@@ -24,6 +24,7 @@ const notice = element('reader-notice');
 let view = null; // 開啟中的筆記
 let generation = 0; // 只開啟最後要求的那一份
 let listY = 0;
+let listStart = 0; // 清單起點在頁面上的位置；上方的「最近開啟」高度會改變
 let actions = { onSync: () => {}, onReload: () => {} };
 
 export function setupReader(handlers) {
@@ -33,13 +34,14 @@ export function setupReader(handlers) {
 /** 開啟中的筆記與它固定的版本。 */
 export const readingNote = () => view && { id: view.id, title: view.title, cacheName: view.cacheName };
 
-/** 閱讀器裡的更新訊息；action 是「重新授權」要做的事。 */
-export function showUpdate(message, action = null) {
+/** 閱讀器裡的更新訊息；action 是「重新授權」要做的事，full 代表裝置空間不足。 */
+export function showUpdate(message, action = null, full = false) {
   if (!view) return;
   view.reauthorize = action;
   element('reader-update-text').textContent = view.outdated ? `內容已更新。${message}` : message;
   element('reader-reload').hidden = !view.outdated;
   element('reader-reauth').hidden = !action;
+  element('reader-manage').hidden = !full;
   element('reader-update').hidden = false;
   showBar();
   layoutBar(view.page?.scroller);
@@ -62,17 +64,28 @@ export function noteDeleted() {
 export const positionKey = (id) => `position:${id}`;
 
 /** 離開清單前記下捲動位置。 */
+const startOfList = () => element('list-start').getBoundingClientRect().top + window.scrollY;
+
 export function rememberList() {
   listY = window.scrollY;
+  listStart = startOfList();
 }
 
 export function restoreList() {
-  window.scrollTo(0, listY);
+  window.scrollTo(0, listY > listStart ? listY + startOfList() - listStart : listY);
 }
 
 /** 放棄尚未完成的開啟。 */
 export function cancelOpen() {
   generation += 1;
+}
+
+/** 本機資料即將清除：關閉閱讀器，且不再寫入閱讀位置。 */
+export function closeReader() {
+  if (view) view.deleted = true;
+  close();
+  element('reader-warnings').querySelector('ul').replaceChildren();
+  heading.textContent = '';
 }
 
 /** 上次的位置；頁面已不存在或讀不到紀錄時回傳 null。 */
@@ -95,7 +108,7 @@ export async function openNote({ id, title, cacheName, release, warnings = [] })
   const saved = await savedPosition(id, url);
   if (turn !== generation) {
     release();
-    return;
+    return false;
   }
   closeView();
   element('reader-update').hidden = true;
@@ -139,6 +152,7 @@ export async function openNote({ id, title, cacheName, release, warnings = [] })
   };
   frame.addEventListener('load', wake);
   wake();
+  return true;
 }
 
 function closeView() {

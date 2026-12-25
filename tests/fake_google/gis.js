@@ -20,6 +20,17 @@
             },
           };
         },
+        // 和真的 GIS 一樣：POST 到撤銷端點，回應沒有 error（包括連不上）就回報成功。
+        revoke(token, done) {
+          const request = new XMLHttpRequest();
+          request.onreadystatechange = () => {
+            if (request.readyState !== 4) return;
+            const response = request.responseText ? JSON.parse(request.responseText) : {};
+            done?.({ ...response, successful: !response.error });
+          };
+          request.open('POST', options.revokeUrl);
+          request.send(new URLSearchParams({ token }));
+        },
       },
     },
   };

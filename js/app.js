@@ -1,18 +1,24 @@
 // 介面：串接設定、授權、同步與瀏覽。
 import { loadAuth } from './auth.js';
-import { initBrowse, refreshBrowse, showCatalog } from './browse.js';
+import { clearSearch, initBrowse, refreshBrowse, showCatalog } from './browse.js';
 import { RootError, scanCatalog } from './catalog.js';
 import { config } from './config.js';
+import { ask } from './confirm.js';
 import { revision } from './download.js';
 import { parseFolderInput } from './folder-input.js';
 import {
-  announce, errorMessage as noteError, leaveDownload, loadRecords, noteState, openEntry, records, recordsChanged,
-  redownload, removeLocal, setupDownloads, size,
+  announce, errorMessage as noteError, forgetRecords, leaveDownload, loadRecords, noteState, openEntry, records,
+  recordsChanged, redownload, removeLocal, setupDownloads, size, stopDownloads,
 } from './downloads.js';
 import { coveredNotes, keeps, loadKeeps, setKeep } from './keep.js';
 import { openMenu, setupNoteMenu } from './note-menu.js';
-import { getNotes, getSetting, onStorageBlocked, openStorage, setSetting } from './store.js';
+import { removeAllData } from './library.js';
+import { closeReader } from './reader.js';
+import { clearRecent } from './recent.js';
+import { lossSummary, renderSpace, setupSpace } from './space.js';
+import { clearStorage, getNotes, getSetting, onStorageBlocked, openStorage, setSetting } from './store.js';
 import { adoptRoots, createNoteSync, needsSignIn } from './sync.js';
+import { askOtherTabs, onTabRequest } from './tabs.js';
 import { watchForUpdates } from './update.js';
 
 const element = (id) => document.getElementById(id);
@@ -30,10 +36,14 @@ let folderId = ''; // 設定的筆記根資料夾
 let catalog = null; // 上次完整掃描成功的目錄
 let token = null; // { value, expiresAt }，只放在記憶體
 const afterSignIn = new Map(); // 登入成功後要接著做的事 -> 登入失敗時要做的事
+let signedOut = false; // 登出後還沒有再要求登入
 let running = null; // 進行中同步的 AbortController
 let paused = null; // 因授權暫停的筆記更新
 let current = null; // 正在處理筆記的同步工作
 let leftover = null; // 上一次沒有完成的筆記，可以只重試它們
+let work = null; // 進行中的掃描或筆記更新，停止時要等它結束
+let stops = 0; // 被 stopWork() 打斷的工作不再寫入
+let keepNotice = ''; // 「下次同步時下載」的訊息；同步開始或完成後就過時
 
 function updateButtons() {
   saveButton.disabled = !auth;
@@ -91,8 +101,19 @@ function renderLibrary() {
   showCatalog(catalog);
 }
 
+function showSignOut(message = '', link = false) {
+  show('signout-status', message);
+  element('signout-link').hidden = !link;
+}
+
+function dropKeepNotice() {
+  if (keepNotice && element('note-message').textContent === keepNotice) show('note-message', '');
+  keepNotice = '';
+}
+
 function showLibrary() {
   leaveDownload();
+  showSignOut();
   element('setup').hidden = true;
   element('library').hidden = false;
   renderLibrary();
@@ -106,6 +127,15 @@ function showSetup() {
   leaveDownload();
   element('library').hidden = true;
   element('setup').hidden = false;
+  element('account').hidden = !folderId && !records.size;
+  element('signout-clear').checked = false;
+  show('space-message', '');
+  renderSpace();
+}
+
+function manageSpace() {
+  showSetup();
+  element('space').scrollIntoView();
 }
 
 function errorMessage(error) {
@@ -133,6 +163,8 @@ function begin() {
   running = controller;
   reauthButton.hidden = true;
   show('auth-status', '');
+  dropKeepNotice();
+  element('sync-manage').hidden = true;
   leftover = null;
   element('sync-overall').hidden = true;
   updateButtons();
@@ -289,6 +321,8 @@ async function updateNotes(controller, task) {
   } else {
     show('sync-status', `無法把目錄保存到裝置，離線時看不到這次的結果。${done}`);
   }
+  dropKeepNotice();
+  element('sync-manage').hidden = !result.full;
   renderLibrary();
 }
 
@@ -308,14 +342,14 @@ async function continueNotes(makeTask) {
 function resumeNotes() {
   const task = paused;
   paused = null;
-  continueNotes(() => task);
+  work = continueNotes(() => task);
 }
 
 /** 只處理失敗與未完成的筆記。 */
 function retryNotes() {
   if (running || !leftover) return;
   const retry = leftover;
-  continueNotes(async (controller) => {
+  work = continueNotes(async (controller) => {
     await loadKeeps().catch(() => {});
     const notes = await getNotes();
     await recordsChanged();
@@ -324,7 +358,26 @@ function retryNotes() {
   });
 }
 
+/** 停止同步與所有下載，不寫入任何東西。清除本機筆記或登出前呼叫。 */
+async function stopWork() {
+  const task = current ?? paused;
+  const controller = running;
+  stops += 1;
+  running = null;
+  current = null;
+  paused = null;
+  leftover = null;
+  controller?.abort();
+  reauthButton.hidden = true;
+  element('sync-manage').hidden = true;
+  if (task || controller) show('sync-status', '已停止進行中的同步。');
+  updateButtons();
+  await Promise.all([task?.notes.discard(), stopDownloads()]);
+  await work?.catch(() => {});
+}
+
 async function cancelSync() {
+  const stopped = stops;
   const task = current ?? paused;
   const controller = running;
   running = null;
@@ -340,7 +393,7 @@ async function cancelSync() {
   show('sync-status', '正在取消同步…');
   await task.notes.discard();
   await recordsChanged();
-  if (running) return; // 已經開始新的同步
+  if (running || stops !== stopped) return; // 已經開始新的同步，或整個停止了
   const { total } = task.notes;
   const rest = [...task.notes.unfinished()].filter(stillPending).length;
   if (total) await keepLeftover(task, rest === 0);
@@ -358,6 +411,7 @@ const validToken = () => (token && Date.now() < token.expiresAt ? token.value : 
 function signIn(then, failed = () => {}) {
   show('auth-status', '');
   token = null;
+  signedOut = false;
   afterSignIn.set(then, failed);
   auth.signIn();
 }
@@ -379,10 +433,15 @@ const requestSync = () => withToken(syncAfterSignIn);
 function syncAfterSignIn() {
   if (running) return;
   if (paused) resumeNotes();
-  else runScan();
+  else work = runScan();
 }
 
 function onToken(value, expiresIn) {
+  // 登出後才完成的登入視窗：直接撤銷。連按兩次登入的第二個結果不能撤銷，否則正在使用的授權也會失效。
+  if (signedOut) {
+    auth?.revoke(value);
+    return;
+  }
   // 提早一分鐘視為過期，避免掃描途中失效。
   token = { value, expiresAt: Date.now() + (expiresIn - 60) * 1000 };
   show('auth-status', '');
@@ -457,6 +516,7 @@ async function toggleKeep(id, on, name) {
   show('note-message', `已將「${name}」設為離線保留。${missing
     ? `尚未下載的 ${missing} 份筆記會在下次同步時下載。`
     : '之後新增或有變動的筆記會在同步時下載。'}`);
+  keepNotice = missing ? element('note-message').textContent : '';
 }
 
 /** 另一個分頁可能換了目錄。 */
@@ -469,6 +529,122 @@ async function reloadCatalog() {
   renderLibrary();
 }
 
+/** 登出或清除後，記憶體裡不留任何本機資料。 */
+function forgetEverything() {
+  folderId = '';
+  catalog = null;
+  folderInput.value = '';
+  keepNotice = '';
+  for (const id of ['sync-status', 'note-message', 'auth-status', 'notice', 'synced-at', 'download-title', 'menu-title', 'confirm-text']) {
+    show(id, '');
+  }
+  clearSearch();
+  showCatalog(null);
+  forgetRecords();
+  showSetup();
+}
+
+/** 丟掉記憶體中的 token 與等待登入的工作；回傳原本的 token。 */
+function dropToken() {
+  const value = token?.value;
+  token = null;
+  signedOut = true;
+  afterSignIn.clear();
+  show('auth-status', '');
+  return value;
+}
+
+const revoke = (value) => {
+  if (!value || !auth) return Promise.resolve('none');
+  // GIS 在連不上網路時也會回報成功，離線時不能相信。
+  return navigator.onLine ? auth.revoke(value) : Promise.resolve('offline');
+};
+
+const REVOKE_MESSAGES = {
+  ok: 'Google 回報已撤銷授權。',
+  failed: '但向 Google 撤銷授權失敗，授權可能仍然有效。請用下面的連結自行撤銷。',
+  timeout: '但 Google 沒有回應，無法確認授權是否已撤銷。請用下面的連結檢查。',
+  offline: '但目前離線，沒有撤銷 Google 授權。請連上網路後用下面的連結撤銷。',
+  none: 'App 目前沒有可用的授權（例如重新開啟過），無法在這裡撤銷。如要停止授權，請用下面的連結自行撤銷。',
+};
+
+async function signOut() {
+  const clear = element('signout-clear').checked;
+  if (clear) {
+    const { total, warning } = lossSummary();
+    const { ok } = await ask({
+      title: '登出並清除本機資料？',
+      text: `將清除這台裝置上的 ${total} 份筆記、目錄與所有設定。這不會影響 Google Drive。${warning}`,
+      action: '登出並清除',
+    });
+    if (!ok) return;
+  }
+  const button = element('signout');
+  button.disabled = true;
+  showSignOut('正在登出…');
+  const revoking = revoke(dropToken());
+  try {
+    const [, replies] = await Promise.all([stopWork(), askOtherTabs({ type: 'signout', clear })]);
+    let cleared = '';
+    if (clear) {
+      try {
+        await clearStorage();
+        await removeAllData();
+        forgetEverything();
+        cleared = '本機資料已清除。';
+      } catch {
+        cleared = '但本機資料沒有清除完成，請關閉其他分頁後再試。';
+      }
+    }
+    let result = await revoking;
+    // 這個分頁沒有授權時，其他分頁可能撤銷了它的。
+    if (result === 'none' && replies.includes('ok')) result = 'ok';
+    showSignOut(`已登出，這台裝置上的授權已丟棄。${cleared}${REVOKE_MESSAGES[result]}`, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/** 其他分頁要求停止（清除全部筆記）或登出。 */
+onTabRequest(async ({ type, clear }) => {
+  if (type === 'stop') {
+    await stopWork();
+    return undefined;
+  }
+  const revoking = revoke(dropToken());
+  await stopWork();
+  if (clear) {
+    closeReader();
+    element('menu').close();
+    element('confirm').close();
+    forgetEverything();
+  }
+  showSignOut(clear ? '已在另一個分頁登出並清除本機資料。' : '已在另一個分頁登出。');
+  // 回覆不能被撤銷拖住；逾時就不算成功。
+  return Promise.race([revoking, new Promise((resolve) => { setTimeout(resolve, 2000); })]);
+});
+
+element('signout').addEventListener('click', signOut);
+element('sync-manage').addEventListener('click', manageSpace);
+element('download-manage').addEventListener('click', manageSpace);
+element('reader-manage').addEventListener('click', () => {
+  closeReader();
+  manageSpace();
+});
+element('recent-clear').addEventListener('click', async () => {
+  try {
+    await clearRecent();
+  } catch {
+    show('note-message', '無法清除最近紀錄，請關閉 App 重新開啟後再試。');
+    return;
+  }
+  refreshBrowse();
+  announce();
+});
+setupSpace({
+  catalog: () => catalog,
+  stopAll: () => Promise.all([stopWork(), askOtherTabs({ type: 'stop' })]),
+});
 syncButton.addEventListener('click', requestSync);
 reauthButton.addEventListener('click', requestSync);
 cancelButton.addEventListener('click', cancelSync);
@@ -480,6 +656,7 @@ setupDownloads({
     refreshBrowse();
     if (catalog) renderSyncedAt();
     renderFailures();
+    renderSpace();
   },
   onRemote: reloadCatalog,
   syncing: () => current?.notes.activeId(),

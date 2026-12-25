@@ -440,15 +440,18 @@ test('the list keeps its place behind the reader', async ({ page, site, google }
   google.pageSize = 100;
   await synced(page, site);
   await row(page, '項目30').scrollIntoViewIfNeeded();
-  const before = await page.evaluate(() => window.scrollY);
-  expect(before).toBeGreaterThan(200);
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+  // 清單上方的「最近開啟」開啟後才出現，所以比的是那一列在畫面上的位置。
+  const place = async () => (await row(page, '項目30').boundingBox()).y;
+  const before = await place();
   for (let i = 0; i < 2; i += 1) { // 第一次經過下載畫面，第二次直接開啟
     await openNote(page, '項目30');
     await page.mouse.wheel(0, 500);
     await expect(page.locator('#home')).toBeHidden();
     await expect(page.locator('html')).toHaveCSS('overflow', 'hidden');
     await back(page);
-    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(before);
+    // 上方區塊高度可能不是整數像素，捲動位置則是。
+    await expect.poll(async () => Math.abs(await place() - before)).toBeLessThanOrEqual(1);
   }
 });
 

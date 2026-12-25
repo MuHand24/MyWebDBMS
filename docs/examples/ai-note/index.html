@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>溫度換算</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main>
+    <h1>溫度換算</h1>
+    <nav><a href="quiz.html">小測驗</a></nav>
+    <p>華氏 = 攝氏 × 9 ÷ 5 + 32；攝氏 =（華氏 − 32）× 5 ÷ 9。</p>
+    <img src="images/thermometer.svg" alt="溫度計：攝氏 0 度是水的冰點，100 度是沸點" width="320" height="120">
+
+    <h2>試算</h2>
+    <label for="celsius">攝氏（°C）</label>
+    <input id="celsius" type="text" inputmode="decimal" autocomplete="off" value="25">
+    <div class="buttons">
+      <button type="button" id="convert">換算</button>
+      <button type="button" data-preset="0">冰點</button>
+      <button type="button" data-preset="100">沸點</button>
+    </div>
+    <p id="result" role="status"></p>
+
+    <h2>對照表</h2>
+    <div class="scroll">
+      <table>
+        <tr><th scope="row">攝氏</th><td>-40</td><td>0</td><td>37</td><td>100</td></tr>
+        <tr><th scope="row">華氏</th><td>-40</td><td>32</td><td>98.6</td><td>212</td></tr>
+      </table>
+    </div>
+  </main>
+  <script src="js/convert.js"></script>
+</body>
+</html>

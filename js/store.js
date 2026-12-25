@@ -78,6 +78,22 @@ export const openStorage = () => run('settings', 'readonly', () => null);
 export const getSetting = (key) => run('settings', 'readonly', (store) => store.get(key));
 export const setSetting = (key, value) => run('settings', 'readwrite', (store) => store.put(value, key));
 export const deleteSetting = (key) => run('settings', 'readwrite', (store) => store.delete(key));
+/** 在同一個交易內讀取並改寫設定，回傳寫入的值。 */
+export function updateSetting(key, change) {
+  let written;
+  return run('settings', 'readwrite', (store) => {
+    const request = store.get(key);
+    request.onsuccess = () => {
+      written = change(request.result);
+      store.put(written, key);
+    };
+    return { get result() { return written; } };
+  });
+}
+/** 清空所有儲存區（登出並清除時）。 */
+export async function clearStorage() {
+  for (const name of STORES) await run(name, 'readwrite', (store) => store.clear());
+}
 export const getSettingKeys = (prefix) => run('settings', 'readonly',
   (store) => store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`)));
 export const removeNote = (id) => run('notes', 'readwrite', (store) => store.delete(id));

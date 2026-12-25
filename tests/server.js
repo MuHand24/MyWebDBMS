@@ -88,6 +88,7 @@ const defaultFiles = () => [
 class Server {
   // true 之後收下連線但不回應，直到 stop()。
   hang = false;
+  methods = []; // GET 與 OPTIONS 以外接受的方法
   #server;
 
   constructor(respond) {
@@ -97,7 +98,8 @@ class Server {
       if (this.hang) return;
       let status, headers, body;
       try {
-        if (request.method !== 'GET' && request.method !== 'OPTIONS') [status, headers, body] = [501, {}, ''];
+        const allowed = ['GET', 'OPTIONS', ...this.methods];
+        if (!allowed.includes(request.method)) [status, headers, body] = [501, {}, ''];
         else [status, headers, body] = await respond(request, response);
       } catch (error) {
         console.error(error);
@@ -139,6 +141,8 @@ export class FakeGoogle extends Server {
   expiresIn = 3599;
   forbiddenReason = 'accessNotConfigured';
   pageSize = 2;
+  revocations = []; // 撤銷端點收到的 token
+  revokeMode = 'ok'; // 'error'：回報失敗；'silent'：不回應，GIS 就不會回呼
   files = defaultFiles();
   // 指定某些請求出錯。回傳 null 照常，或：HTTP 狀態、'hang'（不回應），
   // { status, reason, headers }；檔案內容另有 'drop'（傳一半斷線）、'short'（少一個位元組）、
@@ -154,6 +158,12 @@ export class FakeGoogle extends Server {
 
   constructor() {
     super((request, response) => this.#respond(request, response));
+    this.methods = ['POST'];
+  }
+
+  /** 撤銷端點刻意用另一個來源，主程式 CSP 沒有放行就會被擋。 */
+  get revokeOrigin() {
+    return `http://localhost:${this.port}`;
   }
 
   // 讓 GIS script 暫停回應，直到 releaseGis()。
@@ -174,10 +184,24 @@ export class FakeGoogle extends Server {
     const url = new URL(request.url, this.origin);
     if (url.pathname === '/gsi/client') {
       await this.#gate;
-      const options = { token: FAKE_TOKEN, popupError: this.popupError, expiresIn: this.expiresIn };
+      const options = {
+        token: FAKE_TOKEN, popupError: this.popupError, expiresIn: this.expiresIn,
+        revokeUrl: `${this.revokeOrigin}/revoke`,
+      };
       const script = fs.readFileSync(path.join(ROOT, 'tests/fake_google/gis.js'), 'utf8')
         .replace('__OPTIONS__', () => JSON.stringify(options));
       return [200, { 'Content-Type': CONTENT_TYPES['.js'], 'Cache-Control': 'no-store' }, script];
+    }
+
+    if (url.pathname === '/revoke') {
+      if (request.method !== 'POST') return [405, {}, ''];
+      let sent = '';
+      for await (const chunk of request) sent += chunk;
+      this.revocations.push(new URLSearchParams(sent).get('token'));
+      if (this.revokeMode === 'silent') return new Promise(() => {});
+      const failed = this.revokeMode === 'error';
+      return [failed ? 400 : 200, { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' },
+        failed ? JSON.stringify({ error: 'invalid_token' }) : ''];
     }
 
     const cors = {
@@ -415,6 +439,8 @@ export class Site extends Server {
     if (name === 'index.html') { // App 的 CSP 只改放行來源
       body = replace(body, 'https://accounts.google.com', this.google.origin);
       body = replace(body, 'https://www.googleapis.com', this.google.origin);
+      // 舊版的主程式沒有撤銷端點。
+      body = body.replaceAll('https://oauth2.googleapis.com', this.google.revokeOrigin);
     }
     if (name === 'js/config.js') { // scope 是識別字串，不改寫
       for (const address of ['https://accounts.google.com/gsi/client', 'https://www.googleapis.com/drive/v3']) {

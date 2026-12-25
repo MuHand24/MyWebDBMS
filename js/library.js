@@ -90,6 +90,23 @@ export async function cleanUp() {
   }
 }
 
+/**
+ * 刪除主程式快取以外的一切：筆記快取，以及筆記自己的程式可能留下的資料。
+ * 筆記與主程式同源，所以一併清掉。
+ */
+export async function removeAllData() {
+  for (const name of await caches.keys()) {
+    if (!name.startsWith('shell-')) await caches.delete(name);
+  }
+  try {
+    localStorage.clear();
+    sessionStorage.clear();
+    for (const { name } of await indexedDB.databases()) {
+      if (name !== 'mywebdbms') indexedDB.deleteDatabase(name);
+    }
+  } catch { /* 瀏覽器不支援或停用時沒有東西可清 */ }
+}
+
 /** 紀錄指向的快取是否還在（系統可能清掉 Cache 而留下 IndexedDB）。 */
 export async function isStored(record) {
   return Boolean(await caches.match(noteUrl(record.id, 'index.html'), { cacheName: record.cacheName }));

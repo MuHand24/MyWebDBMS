@@ -1,7 +1,8 @@
 // 單份筆記的「更多」選單，以及刪除本機副本前的確認。
+import { ask } from './confirm.js';
+
 const element = (id) => document.getElementById(id);
 const menu = element('menu');
-const confirmation = element('confirm');
 
 let note = null; // { id, title, where }；where 是 ''、'removed' 或 'outside'
 let actions = { redownload: () => {}, remove: () => {} };
@@ -24,17 +25,16 @@ element('menu-redownload').addEventListener('click', () => {
   menu.close();
   actions.redownload(note.id, note.title); // 在點擊事件內，需要時才能開啟登入
 });
-element('menu-delete').addEventListener('click', () => {
+element('menu-delete').addEventListener('click', async () => {
   menu.close();
-  const cloud = note.where === 'removed'
+  const { id, title, where } = note;
+  const cloud = where === 'removed'
     ? '但雲端已沒有這份筆記，刪除後無法復原。'
     : '但目前的資料夾中沒有這份筆記，刪除後可能無法復原。';
-  element('confirm-text').textContent = `將刪除這台裝置上的「${note.title}」。這不會影響 Google Drive，${cloud}`;
-  confirmation.showModal();
-  element('confirm-cancel').focus();
-});
-element('confirm-cancel').addEventListener('click', () => confirmation.close());
-element('confirm-delete').addEventListener('click', () => {
-  confirmation.close();
-  actions.remove(note.id, note.title);
+  const { ok } = await ask({
+    title: '刪除本機副本？',
+    text: `將刪除這台裝置上的「${title}」。這不會影響 Google Drive，${cloud}`,
+    action: '刪除',
+  });
+  if (ok) actions.remove(id, title);
 });

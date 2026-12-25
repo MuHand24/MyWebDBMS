@@ -8,6 +8,10 @@ let marks = new Set();
 
 export const keeps = () => marks;
 
+export function forgetKeeps() {
+  marks = new Set();
+}
+
 export async function loadKeeps() {
   marks = new Set((await getSettingKeys(PREFIX)).map((key) => key.slice(PREFIX.length)));
 }

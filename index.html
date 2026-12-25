@@ -2,7 +2,7 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/; frame-src 'self' https://accounts.google.com/gsi/; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/ https://oauth2.googleapis.com/revoke; frame-src 'self' https://accounts.google.com/gsi/; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -28,7 +28,28 @@
       <p id="input-error" role="status"></p>
       <button id="save-folder" type="button" disabled>儲存並同步</button>
       <button id="cancel-setup" type="button" hidden>取消</button>
+
+      <div id="account" hidden>
+        <section id="space" aria-labelledby="space-title">
+          <h2 id="space-title">空間管理</h2>
+          <p id="space-usage"></p>
+          <p id="space-persist"></p>
+          <ul id="space-entries"></ul>
+          <p id="space-empty" hidden>這台裝置沒有下載的筆記。</p>
+          <button id="space-clear-all" type="button" hidden>清除全部本機筆記</button>
+          <p id="space-message" role="status"></p>
+        </section>
+        <section aria-labelledby="signout-title">
+          <h2 id="signout-title">登出</h2>
+          <p>登出會撤銷 Google 授權。已下載的筆記預設保留，仍可閱讀。</p>
+          <label class="option"><input id="signout-clear" type="checkbox">同時清除這台裝置上的筆記、目錄、資料夾設定、離線保留、閱讀位置與最近紀錄</label>
+          <button id="signout" type="button">登出</button>
+        </section>
+      </div>
     </section>
+
+    <p id="signout-status" role="status"></p>
+    <p id="signout-link" hidden><a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">到 Google 帳戶檢查或撤銷授權</a></p>
 
     <section id="library" hidden>
       <div class="toolbar">
@@ -37,6 +58,7 @@
       </div>
       <p id="synced-at"></p>
       <p id="sync-status" role="status"></p>
+      <button id="sync-manage" type="button" hidden>管理空間</button>
       <div id="sync-overall" hidden>
         <p id="sync-progress"></p>
         <progress id="sync-bar" aria-label="同步進度"></progress>
@@ -47,6 +69,21 @@
       <button id="reauth" type="button" hidden>重新授權</button>
       <p id="notice" role="status"></p>
       <p id="note-message" role="status"></p>
+      <div role="search">
+        <label for="search">搜尋筆記名稱</label>
+        <input id="search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+        <button id="search-clear" type="button" hidden>清除搜尋</button>
+      </div>
+      <section id="recent" aria-labelledby="recent-title" hidden>
+        <h2 id="recent-title">最近開啟</h2>
+        <ul id="recent-entries"></ul>
+        <button id="recent-clear" type="button">清除最近紀錄</button>
+      </section>
+      <div id="list-start"></div>
+      <div id="results" hidden>
+        <p id="results-summary" role="status"></p>
+        <ul id="result-entries"></ul>
+      </div>
       <div id="browser" hidden>
         <button id="up" type="button" hidden>返回上層</button>
         <p id="location"></p>
@@ -70,6 +107,7 @@
       <div class="toolbar">
         <button id="download-reauth" type="button" hidden>重新授權</button>
         <button id="download-retry" type="button" hidden>重試</button>
+        <button id="download-manage" type="button" hidden>管理空間</button>
         <button id="download-cancel" type="button">取消下載</button>
       </div>
     </section>
@@ -91,6 +129,7 @@
           <span id="reader-update-text" role="status"></span>
           <button id="reader-reload" type="button" hidden>重新載入</button>
           <button id="reader-reauth" type="button" hidden>重新授權</button>
+          <button id="reader-manage" type="button" hidden>管理空間</button>
           <button id="reader-update-close" type="button">關閉</button>
         </div>
         <div id="reader-notice" class="bar-row" hidden>
@@ -118,6 +157,7 @@
   <dialog id="confirm" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
     <h2 id="confirm-title">刪除本機副本？</h2>
     <p id="confirm-text"></p>
+    <label id="confirm-option-label" class="option" hidden><input id="confirm-option" type="checkbox"><span id="confirm-option-text"></span></label>
     <div class="choices">
       <button id="confirm-cancel" type="button">取消</button>
       <button id="confirm-delete" type="button">刪除</button>
