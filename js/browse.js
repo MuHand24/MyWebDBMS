@@ -1,45 +1,102 @@
 // 瀏覽畫面：顯示本機目錄，逐層進入分類。Drive 名稱一律以 textContent 顯示。
+import { noteEntries } from './sync.js';
+
 const element = (id) => document.getElementById(id);
 const collator = new Intl.Collator('zh-Hant', { numeric: true });
 
 let catalog = null;
 let path = []; // 由根資料夾之下到目前分類的 { id, name }
-let notes = { onOpen: () => {}, stateOf: () => '' };
+let actions = null;
 
 const displayName = ({ name, type }) => (type === 'file-note' ? name.replace(/(?<=.)\.html?$/i, '') : name);
+const byName = (a, b) => collator.compare(a.label, b.label);
 
-function row({ entry, label }) {
+function span(className, text) {
+  const node = document.createElement('span');
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
+
+function button(className, text) {
+  const node = document.createElement('button');
+  node.type = 'button';
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
+
+/** 離線保留的開關。by 是涵蓋它的上層分類名稱：這時只能到那一層取消。 */
+function setKeepState(node, { id, label, by, texts }) {
+  const own = actions.keeps().has(id);
+  node.dataset.id = id;
+  node.disabled = by !== null;
+  node.textContent = by !== null ? texts.inherited : texts[own ? 'on' : 'off'];
+  node.setAttribute('aria-pressed', String(own || by !== null));
+  node.setAttribute('aria-label', by === null
+    ? `離線保留：${label}`
+    : `離線保留：${label}（因上層分類「${by}」而保留，不能單獨取消）`);
+  node.onclick = () => actions.onKeep(id, !own, label);
+}
+
+function keepButton(id, label, by) {
+  const node = button('keep', '');
+  setKeepState(node, { id, label, by, texts: { on: '已保留', off: '保留', inherited: '隨上層' } });
+  return node;
+}
+
+function moreButton(id, title, where) {
+  const node = button('more', '更多');
+  node.dataset.id = id;
+  node.setAttribute('aria-label', `更多動作：${title}`);
+  node.addEventListener('click', () => actions.onMore({ id, title, where }));
+  return node;
+}
+
+function noteButton(entry, label, state, rootId) {
+  const box = button('entry note', '');
+  box.addEventListener('click', () => actions.onOpen(entry, label, rootId));
+  box.append(span('kind', '筆記'), span('name', label), span('state', state));
+  return box;
+}
+
+function row({ entry, label }, by) {
   const item = document.createElement('li');
-  const isCategory = entry.type === 'category';
-  const box = document.createElement('button');
-  box.type = 'button';
-  box.className = isCategory ? 'entry category' : 'entry note';
-  box.addEventListener('click', () => {
-    if (!isCategory) {
-      notes.onOpen(entry, label);
-      return;
-    }
-    path.push({ id: entry.id, name: entry.name });
-    render();
-  });
-  const kind = document.createElement('span');
-  kind.className = 'kind';
-  kind.textContent = isCategory ? '分類' : '筆記';
-  const name = document.createElement('span');
-  name.className = 'name';
-  name.textContent = label;
-  box.append(kind, name);
-  if (!isCategory) {
-    const state = document.createElement('span');
-    state.className = 'state';
-    state.textContent = notes.stateOf(entry.id);
-    box.append(state);
+  if (entry.type === 'category') {
+    const box = button('entry category', '');
+    box.addEventListener('click', () => {
+      path.push({ id: entry.id, name: entry.name });
+      render();
+    });
+    box.append(span('kind', '分類'), span('name', label));
+    item.append(box, keepButton(entry.id, label, by));
+    return item;
   }
-  item.append(box);
+  item.append(noteButton(entry, label, actions.stateOf(entry.id), catalog.rootId), keepButton(entry.id, label, by));
+  if (actions.records().has(entry.id)) item.append(moreButton(entry.id, label, ''));
   return item;
 }
 
-function render() {
+/** 本機有、目錄裡沒有的筆記。類型變了（例如資料夾筆記成了分類）也算沒有。 */
+function renderDevice() {
+  const entries = noteEntries(catalog);
+  const rows = [...actions.records().values()]
+    .filter((record) => entries.get(record.id)?.type !== record.type)
+    .map((record) => ({ record, label: displayName(record) }))
+    .sort(byName);
+  element('device-entries').replaceChildren(...rows.map(({ record, label }) => {
+    const where = catalog && record.rootId === catalog.rootId ? 'removed' : 'outside';
+    const item = document.createElement('li');
+    item.append(
+      noteButton(record, label, where === 'removed' ? '雲端已移除' : '不在目前資料夾中', record.rootId),
+      moreButton(record.id, label, where),
+    );
+    return item;
+  }));
+  element('device').hidden = rows.length === 0;
+}
+
+function renderCatalog() {
   const current = catalog && catalog.categories.get(path.at(-1)?.id ?? catalog.rootId);
   element('browser').hidden = !current;
   if (!current) return;
@@ -52,19 +109,44 @@ function render() {
     return item;
   }));
 
+  const steps = [{ id: catalog.rootId, name: catalog.rootName }, ...path];
+  const marked = (list) => list.find((step) => actions.keeps().has(step.id))?.name ?? null;
+  const here = steps.at(-1);
+  setKeepState(element('keep-current'), {
+    id: here.id,
+    label: path.length ? here.name : '全部筆記',
+    by: marked(steps.slice(0, -1)),
+    texts: path.length
+      ? { on: '已保留這個分類', off: '保留這個分類', inherited: '隨上層分類保留' }
+      : { on: '已保留全部筆記', off: '保留全部筆記', inherited: '' },
+  });
+
   const rows = current.entries
     .map((entry) => ({ entry, label: displayName(entry) }))
-    .sort((a, b) => (a.entry.type !== 'category') - (b.entry.type !== 'category')
-      || collator.compare(a.label, b.label));
-  element('entries').replaceChildren(...rows.map(row));
+    .sort((a, b) => (a.entry.type !== 'category') - (b.entry.type !== 'category') || byName(a, b));
+  const by = marked(steps);
+  element('entries').replaceChildren(...rows.map((each) => row(each, by)));
   element('empty').hidden = rows.length > 0;
 }
 
-export function initBrowse(handlers) {
-  notes = handlers;
+/** 重畫會換掉按鈕，鍵盤與螢幕報讀的焦點要接回同一顆。 */
+function render() {
+  if (!actions) return;
+  const focused = document.activeElement?.closest?.('#entries, #device-entries') ? document.activeElement : null;
+  const key = focused && [focused.closest('ul').id, focused.className, focused.dataset.id];
+  renderCatalog();
+  renderDevice();
+  if (!key?.[2]) return;
+  [...element(key[0]).querySelectorAll('button')]
+    .find((node) => node.className === key[1] && node.dataset.id === key[2])
+    ?.focus({ preventScroll: true });
 }
 
-/** 下載狀態改變時重畫清單。 */
+export function initBrowse(handlers) {
+  actions = handlers;
+}
+
+/** 下載狀態或離線保留改變時重畫清單。 */
 export function refreshBrowse() {
   render();
 }

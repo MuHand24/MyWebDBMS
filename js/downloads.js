@@ -1,18 +1,20 @@
 // 開啟筆記：已下載的直接開啟；未下載的顯示等待畫面，下載完成後開啟。閱讀中可單獨更新該份筆記。
 import { config } from './config.js';
-import { createDownload, NoteError } from './download.js';
-import { cleanUp, holdVersion, isStored } from './library.js';
+import { createDownload, NoteError, revision } from './download.js';
+import { loadKeeps, setKeep } from './keep.js';
+import { cleanUp, deletedKey, holdVersion, isStored } from './library.js';
 import {
-  cancelOpen, openNote, readingNote, rememberList, restoreList, setupReader, showUpdate, versionChanged,
+  cancelOpen, noteDeleted, openNote, positionKey, readingNote, rememberList, restoreList, setupReader, showUpdate,
+  versionChanged,
 } from './reader.js';
-import { deleteNote, getNote, getNotes } from './store.js';
+import { deleteNote, deleteSetting, getNote, getNotes, removeNote, setSetting } from './store.js';
 import { needsSignIn } from './sync.js';
 import { ensureControlled } from './update.js';
 
 const element = (id) => document.getElementById(id);
 const show = (id, message) => { element(id).textContent = message; };
 
-const records = new Map(); // noteId -> 同步紀錄
+export const records = new Map(); // noteId -> 同步紀錄
 const jobs = new Map(); // noteId -> 尚未完成的下載
 const updates = new Map(); // noteId -> 閱讀器裡要求的更新
 const channel = new BroadcastChannel('mywebdbms-notes'); // 通知其他分頁紀錄有變動
@@ -20,9 +22,10 @@ let viewing = null; // 等待畫面正在顯示的工作
 let opening = 0; // 只開啟使用者最後點的那一份
 let session = null; // 授權
 let onChange = () => {};
+let syncing = () => undefined; // 批次同步正在處理的筆記
 
 export function setupDownloads(options) {
-  ({ session, onChange } = options);
+  ({ session, onChange, syncing } = options);
   element('download-back').addEventListener('click', () => {
     leaveDownload();
     element('library').hidden = false;
@@ -38,7 +41,10 @@ export function setupDownloads(options) {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refreshRecords(); // 可能在另一個分頁下載了
   });
-  channel.addEventListener('message', () => refreshRecords().catch(() => {}));
+  channel.addEventListener('message', () => {
+    refreshRecords().catch(() => {});
+    options.onRemote();
+  });
   setupReader({
     onSync: syncNote,
     onReload: ({ id, title }) => openStored(id, title, true),
@@ -46,18 +52,28 @@ export function setupDownloads(options) {
 }
 
 async function refreshRecords() {
-  const notes = await getNotes();
+  const [notes] = await Promise.all([getNotes(), loadKeeps().catch(() => {})]);
   records.clear();
   for (const record of notes) records.set(record.id, record);
+  // 別處（批次同步或另一個分頁）已經下載好的，丟掉這裡停著的下載。
+  for (const job of jobs.values()) {
+    if (job.force || job.state === 'running' || job === viewing || !records.has(job.id)) continue;
+    jobs.delete(job.id);
+    job.download?.discard().catch(() => {});
+  }
   onChange();
   const reading = readingNote();
-  if (reading) versionChanged(records.get(reading.id)?.cacheName);
+  if (!reading) return;
+  if (records.has(reading.id)) versionChanged(records.get(reading.id).cacheName);
+  else noteDeleted();
 }
+
+export const announce = () => channel.postMessage('changed');
 
 /** 這個分頁改了紀錄之後呼叫。 */
 export async function recordsChanged() {
   await refreshRecords().catch(() => {});
-  channel.postMessage('changed');
+  announce();
 }
 
 /** 啟動時讀取紀錄並清除殘留的快取。讀不到時清單顯示未下載。 */
@@ -83,7 +99,7 @@ export function leaveDownload() {
 }
 
 /** 必須由點擊事件直接呼叫：沒有 token 時要同步開啟登入。 */
-export function openEntry(entry, title) {
+export function openEntry(entry, title, rootId) {
   opening += 1;
   cancelOpen();
   rememberList();
@@ -92,15 +108,40 @@ export function openEntry(entry, title) {
     openStored(entry.id, title);
     return;
   }
+  showJob(jobFor(entry, title, { rootId }));
+}
+
+/** 強制重新下載已下載的筆記。必須由點擊事件直接呼叫。 */
+export function redownload(id, title) {
+  const record = records.get(id);
+  if (!record) return;
+  opening += 1;
+  cancelOpen();
+  rememberList();
+  show('note-message', '');
+  showJob(jobFor(record, title, { rootId: record.rootId, force: true }));
+}
+
+/** 一份筆記只有一個下載工作。 */
+function jobFor(entry, title, { rootId, force = false }) {
   let job = jobs.get(entry.id);
+  if (job && Boolean(job.force) !== force) {
+    job.download?.discard().catch(() => {});
+    job = null;
+  }
   if (!job) {
-    job = { id: entry.id, entry, title, state: 'new', message: '', progress: null, download: null };
+    job = { id: entry.id, entry, title, force, state: 'new', message: '', progress: null, download: null };
     jobs.set(job.id, job);
     job.resume = (token) => {
       if (jobs.get(job.id) === job && job.state !== 'running') run(job, token);
     };
   }
   job.entry = entry;
+  job.rootId = rootId;
+  return job;
+}
+
+function showJob(job) {
   viewing = job;
   element('library').hidden = true;
   element('download').hidden = false;
@@ -127,10 +168,14 @@ function start(job) {
 
 async function run(job, token) {
   job.progress = null;
-  update(job, 'running', '');
+  if (job.force) update(job, 'running', '正在重新下載全部檔案，完成前仍保留原本的版本。');
+  else update(job, 'running', syncing() === job.id ? '同步正在下載這份筆記，完成後會自動開啟。' : '');
   job.download ??= createDownload({
     apiBase: config.driveApiBase,
     entry: job.entry,
+    rootId: job.rootId,
+    update: job.force,
+    force: job.force,
     onProgress: (progress) => {
       job.progress = progress;
       if (viewing === job) renderProgress(progress);
@@ -153,14 +198,22 @@ async function run(job, token) {
     if (error.reason === 'insufficientPermissions') session.expire(token);
     job.download = null;
     await download.discard().catch(() => {});
-    if (jobs.get(job.id) === job && job.download === null) update(job, 'failed', errorMessage(error));
+    if (jobs.get(job.id) === job && job.download === null) {
+      update(job, 'failed', `${errorMessage(error)}${job.force ? '原本的版本仍可閱讀。' : ''}`);
+    }
     return;
   }
-  records.set(job.id, record);
-  channel.postMessage('changed');
+  if (record) records.set(job.id, record);
+  // 重新下載期間可能正開著舊版。
+  if (record && readingNote()?.id === job.id) versionChanged(record.cacheName);
+  announce();
   if (jobs.get(job.id) === job) jobs.delete(job.id);
   navigator.storage?.persist?.().catch(() => {}); // 請系統盡量保留，不一定獲准
-  if (viewing === job) {
+  if (job.force) {
+    if (viewing === job) backToList();
+    show('note-message', record ? `「${job.title}」已重新下載。` : `「${job.title}」的本機副本已刪除。`);
+    onChange();
+  } else if (viewing === job) {
     leaveDownload();
     element('library').hidden = false;
     openStored(job.id, job.title);
@@ -170,12 +223,43 @@ async function run(job, token) {
   }
 }
 
-function cancel(job) {
-  jobs.delete(job.id);
-  job.download?.discard().catch(() => {});
+function backToList() {
   leaveDownload();
   element('library').hidden = false;
   restoreList();
+}
+
+async function cancel(job) {
+  jobs.delete(job.id);
+  const before = revision(records.get(job.id));
+  backToList();
+  await job.download?.discard().catch(() => {});
+  if (!job.force) return;
+  // 取消得太晚時新版已經寫入，照實說。
+  await recordsChanged();
+  show('note-message', revision(records.get(job.id)) === before
+    ? `已取消重新下載「${job.title}」，仍保留原本的版本。`
+    : `「${job.title}」在取消前已經重新下載完成。`);
+}
+
+/** 刪除本機副本，連同閱讀位置與離線保留標記。不影響 Drive。 */
+export async function removeLocal(id) {
+  const job = jobs.get(id);
+  jobs.delete(id);
+  await job?.download?.discard().catch(() => {});
+  const record = await getNote(id);
+  await setKeep(id, false);
+  await deleteSetting(positionKey(id));
+  if (record && !navigator.locks) {
+    for (const name of [record.cacheName, ...(record.retired ?? []).map((old) => old.cacheName)]) {
+      await setSetting(deletedKey(name), Date.now());
+    }
+  }
+  await removeNote(id);
+  records.delete(id);
+  onChange();
+  announce();
+  await cleanUp().catch(() => {}); // 別的分頁正在讀的版本留到它離開
 }
 
 /** reload：閱讀中換到新版，使用者已離開就不再開啟。 */
@@ -294,7 +378,7 @@ export function errorMessage(error) {
   return `下載失敗（HTTP ${status}），請稍後再試。${where}`;
 }
 
-const size = (bytes) => {
+export const size = (bytes) => {
   if (bytes < 1024) return `${bytes} B`;
   return bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 };

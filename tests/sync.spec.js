@@ -151,7 +151,7 @@ test('a note renamed or moved in the cloud is the same note; a removed one is ke
   // 本機副本仍在，也仍可閱讀。
   expect(await noteCaches(page)).toHaveLength(2);
   expect(await stored(page, '', 'm')).toContain('首頁 舊');
-  await page.locator('#entries').getByRole('button', { name: '程式筆記' }).click();
+  await page.locator('#entries .entry').filter({ hasText: '程式筆記' }).click();
   await expect(noteState(page, '改名')).toHaveText('已下載');
 });
 

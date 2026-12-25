@@ -6,7 +6,7 @@ import { entry, FAKE_ROOT_ID, FAKE_TOKEN } from './server.js';
 const ROOT_NAMES = ['<b>不是粗體</b>', '程式筆記', '旅行 清單'];
 const syncedAt = (page) => page.locator('#synced-at');
 const reauthButton = (page) => page.getByRole('button', { name: '重新授權' });
-const openCategory = (page, name) => page.locator('#entries').getByRole('button', { name }).click();
+const openCategory = (page, name) => page.locator('#entries .entry').filter({ hasText: name }).click();
 const gisRequests = (page) => page.evaluate(() => window.gisRequests ?? 0);
 
 async function resync(page) {
@@ -174,7 +174,7 @@ test('duplicate single files keep the newest and warn; same-named folders are al
 
   const seen = [];
   for (const index of [1, 2]) {
-    await page.locator('#entries li').nth(index).getByRole('button').click();
+    await page.locator('#entries li').nth(index).locator('.entry').click();
     await expect(page.locator('#warnings li')).toHaveCount(0);
     seen.push(...await entryNames(page).allTextContents());
     await page.getByRole('button', { name: '返回上層' }).click();

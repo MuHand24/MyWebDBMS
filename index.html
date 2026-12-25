@@ -37,17 +37,28 @@
       </div>
       <p id="synced-at"></p>
       <p id="sync-status" role="status"></p>
+      <div id="sync-overall" hidden>
+        <p id="sync-progress"></p>
+        <progress id="sync-bar" aria-label="同步進度"></progress>
+      </div>
+      <button id="sync-cancel" type="button" hidden>取消同步</button>
       <ul id="sync-failures"></ul>
+      <button id="sync-retry" type="button" hidden>重試失敗項目</button>
       <button id="reauth" type="button" hidden>重新授權</button>
       <p id="notice" role="status"></p>
       <p id="note-message" role="status"></p>
       <div id="browser" hidden>
         <button id="up" type="button" hidden>返回上層</button>
         <p id="location"></p>
+        <button id="keep-current" type="button" class="keep"></button>
         <ul id="warnings"></ul>
         <ul id="entries"></ul>
         <p id="empty" hidden>這個分類沒有筆記或子分類。</p>
       </div>
+      <section id="device" aria-labelledby="device-title" hidden>
+        <h2 id="device-title">只存在這台裝置</h2>
+        <ul id="device-entries"></ul>
+      </section>
     </section>
 
     <section id="download" hidden>
@@ -94,6 +105,24 @@
       <div id="reader-content"></div>
     </div>
   </div>
+
+  <dialog id="menu" aria-labelledby="menu-title">
+    <h2 id="menu-title"></h2>
+    <div class="choices">
+      <button id="menu-redownload" type="button">重新下載全部檔案</button>
+      <button id="menu-delete" type="button">刪除本機副本</button>
+      <button id="menu-close" type="button">關閉</button>
+    </div>
+  </dialog>
+
+  <dialog id="confirm" role="alertdialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+    <h2 id="confirm-title">刪除本機副本？</h2>
+    <p id="confirm-text"></p>
+    <div class="choices">
+      <button id="confirm-cancel" type="button">取消</button>
+      <button id="confirm-delete" type="button">刪除</button>
+    </div>
+  </dialog>
 
   <div id="update" role="status" hidden>
     <span>有新版本</span>

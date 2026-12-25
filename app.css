@@ -19,10 +19,18 @@ input { width: 100%; margin-bottom: 0.5rem; }
 p, li, h2 { overflow-wrap: anywhere; }
 [role="status"]:empty { margin: 0; }
 .toolbar { display: flex; gap: 0.5rem; }
-#entries { list-style: none; margin: 0; padding: 0; }
+#entries, #device-entries { list-style: none; margin: 0; padding: 0; }
 #sync-failures:empty { display: none; }
-#entries li { border-bottom: 1px solid #ccc; }
-.entry { display: flex; align-items: center; gap: 0.75rem; width: 100%; min-height: 44px; padding: 0.5rem 0.25rem; text-align: left; }
+#entries li, #device-entries li { display: flex; align-items: center; gap: 0.75rem; padding: 0.25rem 0; border-bottom: 1px solid #ccc; }
+.keep, .more { flex: none; min-width: 44px; padding: 0 0.5rem; font-size: 0.85rem; }
+.keep[aria-pressed="true"] { font-weight: 700; }
+#sync-bar { width: 100%; }
+#sync-failures + button, #sync-cancel { margin-bottom: 0.5rem; }
+#device h2 { font-size: 1.1rem; }
+dialog { max-width: min(30rem, calc(100vw - 2rem)); overflow-wrap: anywhere; }
+dialog h2 { font-size: 1.1rem; margin-top: 0; }
+.choices { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.entry { display: flex; flex: 1; min-width: 0; align-items: center; gap: 0.75rem; min-height: 44px; padding: 0.5rem 0.25rem; text-align: left; }
 button.entry { border: 0; background: none; color: inherit; cursor: pointer; }
 .kind { flex: none; font-size: 0.8rem; border: 1px solid currentColor; border-radius: 4px; padding: 0 0.3rem; }
 .name { min-width: 0; overflow-wrap: anywhere; }

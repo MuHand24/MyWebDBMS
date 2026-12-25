@@ -77,6 +77,10 @@ function run(storeName, mode, action, timeout = TIMEOUT_MS) {
 export const openStorage = () => run('settings', 'readonly', () => null);
 export const getSetting = (key) => run('settings', 'readonly', (store) => store.get(key));
 export const setSetting = (key, value) => run('settings', 'readwrite', (store) => store.put(value, key));
+export const deleteSetting = (key) => run('settings', 'readwrite', (store) => store.delete(key));
+export const getSettingKeys = (prefix) => run('settings', 'readonly',
+  (store) => store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`)));
+export const removeNote = (id) => run('notes', 'readwrite', (store) => store.delete(id));
 export const getNote = (id) => run('notes', 'readonly', (store) => store.get(id));
 export const getNotes = () => run('notes', 'readonly', (store) => store.getAll());
 

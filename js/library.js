@@ -1,5 +1,5 @@
 // 筆記快取：每份筆記的每個版本各用一個 Cache，有效版本以同步紀錄為準。
-import { getNotes } from './store.js';
+import { deleteSetting, getNotes, getSetting } from './store.js';
 
 const PREFIX = 'note:';
 // 不支援 Web Locks 時，無法得知別的分頁是否正在下載，只清除夠舊的殘留。
@@ -38,11 +38,24 @@ export function holdVersion(cacheName) {
   });
 }
 
-/** 同一份筆記一次只由一個分頁更新。不支援時靠寫入紀錄前的版本比對。 */
+const queues = new Map(); // 不支援 Web Locks 時，至少讓同一分頁內排隊
+
+/** 同一份筆記一次只由一處更新。不支援 Web Locks 時，分頁之間靠寫入紀錄前的版本比對。 */
 export function withNoteLock(noteId, signal, action) {
-  if (!navigator.locks) return action();
-  return navigator.locks.request(`update:${noteId}`, { signal }, action);
+  if (navigator.locks) return navigator.locks.request(`update:${noteId}`, { signal }, action);
+  const next = (queues.get(noteId) ?? Promise.resolve()).then(() => {
+    signal.throwIfAborted();
+    return action();
+  });
+  queues.set(noteId, next.catch(() => {}));
+  const aborted = new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  return Promise.race([next, aborted]);
 }
+
+/** 不支援 Web Locks 時，刪除本機副本後，別的分頁可能還在讀，快取多留一天。 */
+export const deletedKey = (cacheName) => `deleted:${cacheName}`;
 
 async function removeUnreferenced(cacheName) {
   // 取得鎖之後重新讀取紀錄：剛完成的下載已經寫入。
@@ -50,7 +63,13 @@ async function removeUnreferenced(cacheName) {
   // 不支援 Web Locks 時看不出誰在閱讀，剛換下的版本保留一段時間。
   const kept = (record) => record.cacheName === cacheName || (!navigator.locks
     && record.retired?.some((old) => old.cacheName === cacheName && Date.now() - old.at < STALE_MS));
-  if (!records.some(kept)) await caches.delete(cacheName);
+  if (records.some(kept)) return;
+  if (!navigator.locks) {
+    const deletedAt = await getSetting(deletedKey(cacheName));
+    if (Date.now() - deletedAt < STALE_MS) return;
+    if (deletedAt) await deleteSetting(deletedKey(cacheName));
+  }
+  await caches.delete(cacheName);
 }
 
 /** 刪除沒有紀錄引用、也沒有任何分頁在使用的版本。 */

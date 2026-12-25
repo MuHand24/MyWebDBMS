@@ -108,15 +108,17 @@ const describe = (files, sizeOf) => Object.fromEntries([...files].map(([path, fi
 }]));
 
 /** 紀錄的版本標記：換版或重新確認過就不同。 */
-const revision = (record) => record && `${record.cacheName} ${record.syncedAt}`;
+export const revision = (record) => record && `${record.cacheName} ${record.syncedAt}`;
 
 /**
  * 一次下載或更新工作。run() 因 401 失敗時保留已下載的檔案，換新 token 後再呼叫即接續；
  * 其他失敗或取消時呼叫 discard()。update 為 true 時只更新仍有紀錄的筆記。
+ * force 為 true 時重抓全部檔案，不沿用舊版的任何內容。rootId 是筆記所屬的根資料夾。
  */
-export function createDownload({ apiBase, entry, update = false, onProgress = () => {} }) {
+export function createDownload({ apiBase, entry, rootId, update = false, force = false, onProgress = () => {} }) {
   const cacheName = newCacheName(entry.id);
   const done = new Map(); // 相對路徑 -> 位元組
+  const received = new Map(); // 相對路徑 -> 從雲端收到的位元組
   let listing = null;
   let listedAt; // 列出雲端檔案時的紀錄版本
   let release = null;
@@ -155,6 +157,7 @@ export function createDownload({ apiBase, entry, update = false, onProgress = ()
   const drop = async () => {
     await caches.delete(cacheName);
     done.clear();
+    received.clear();
     release?.();
     release = null;
   };
@@ -163,11 +166,12 @@ export function createDownload({ apiBase, entry, update = false, onProgress = ()
   async function write(token, signal, base) {
     const files = [...listing.files];
     const name = listing.name ?? entry.name;
-    if (base && await unchanged(listing.files, base)) {
+    if (!force && base && await unchanged(listing.files, base)) {
       signal.throwIfAborted();
       const record = await updateNote(entry.id, (current) => current?.cacheName === base.cacheName && {
         ...current,
         name,
+        rootId: current.rootId ?? rootId,
         syncedAt: Date.now(),
         files: describe(listing.files, (path) => base.files[path].size),
         warnings: listing.warnings,
@@ -185,6 +189,7 @@ export function createDownload({ apiBase, entry, update = false, onProgress = ()
       totalFiles: files.length,
       bytes: [...done.values(), ...partial.values()].reduce((sum, bytes) => sum + bytes, 0),
       totalBytes: totalSize,
+      fetched: [...received.values(), ...partial.values()].reduce((sum, bytes) => sum + bytes, 0),
     });
     report();
 
@@ -194,7 +199,8 @@ export function createDownload({ apiBase, entry, update = false, onProgress = ()
     await Promise.all(files.filter(([path]) => !done.has(path)).map(async ([path, file]) => {
       try {
         const size = file.size === undefined ? undefined : Number(file.size);
-        const body = await reusable(base, path, file) ?? await downloadFile(apiBase, token, file.id, signal, {
+        const old = force ? null : await reusable(base, path, file);
+        const body = old ?? await downloadFile(apiBase, token, file.id, signal, {
           size,
           onBytes: (bytes) => {
             partial.set(path, bytes);
@@ -205,6 +211,7 @@ export function createDownload({ apiBase, entry, update = false, onProgress = ()
         await cache.put(noteUrl(entry.id, path), new Response(body, { headers: { 'Content-Type': file.mimeType } }));
         partial.delete(path);
         done.set(path, body.size);
+        if (!old) received.set(path, body.size);
         report();
       } catch (error) {
         partial.delete(path);
@@ -226,6 +233,7 @@ export function createDownload({ apiBase, entry, update = false, onProgress = ()
       id: entry.id,
       name,
       type: entry.type,
+      rootId: base?.rootId ?? rootId,
       cacheName,
       syncedAt: Date.now(),
       size: [...done.values()].reduce((sum, bytes) => sum + bytes, 0),

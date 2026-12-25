@@ -3,7 +3,7 @@ import { expect, test as base } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { FAKE_ROOT_ID, FakeGoogle, Recorder, sampleNoteFiles, Site } from './server.js';
+import { entry, FAKE_ROOT_ID, FakeGoogle, Recorder, sampleNoteFiles, Site } from './server.js';
 
 export { expect } from '@playwright/test';
 
@@ -16,6 +16,17 @@ export const entryNames = (page) => page.locator('#entries .name');
 export async function setup(page, value = FAKE_ROOT_ID) {
   await folderField(page).fill(value);
   await saveButton(page).click();
+}
+
+export const html = (body) => `<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width">${body}`;
+
+/** 資料夾筆記：index.html、two.html。檔案 ID 是「筆記ID-檔名」。 */
+export function addNote(google, id, name = id, parent = FAKE_ROOT_ID) {
+  google.files.push(
+    entry(id, `${name}/`, parent),
+    entry(`${id}-index.html`, 'index.html', id, { content: html(`<h1>${name} 舊</h1><a href="two.html">下一頁</a>`) }),
+    entry(`${id}-two.html`, 'two.html', id, { content: html(`<h1>${name} 第二頁</h1>`) }),
+  );
 }
 
 export const status = (page) => page.locator('#sync-status');

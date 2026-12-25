@@ -52,7 +52,14 @@ export function versionChanged(cacheName) {
   showUpdate('');
 }
 
-const positionKey = (id) => `position:${id}`;
+/** 開著的筆記在別的分頁被刪除：讀完這一版沒問題，但不再記錄位置。 */
+export function noteDeleted() {
+  if (!view || view.deleted) return;
+  view.deleted = true;
+  showUpdate('這份筆記的本機副本已刪除，離開後無法再開啟。');
+}
+
+export const positionKey = (id) => `position:${id}`;
 
 /** 離開清單前記下捲動位置。 */
 export function rememberList() {
@@ -322,7 +329,7 @@ function scheduleSave() {
 
 /** 保存目前的頁面與位置。恢復中不寫入，避免蓋掉還沒到達的目標。 */
 async function save() {
-  if (!view?.page || view.restore) return;
+  if (!view?.page || view.restore || view.deleted) return;
   clearTimeout(view.timer);
   const { id, root, page } = view;
   const { doc, win } = page;
