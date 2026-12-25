@@ -117,7 +117,7 @@ date: 2026-12-26
 - GIS 必須在使用者點擊前載入完成，並由點擊直接觸發登入，以免 iOS 阻擋彈窗。
 - 收到 401 時清除 token、暫停工作並提示重新授權，成功後繼續。
 - 登出時撤銷 token；清除本機筆記是獨立選項。
-- iPhone 備案順序：彈窗登入、整頁跳轉登入、在 Safari 分頁使用。由原型的實測結果決定。
+- 採用彈窗登入。2026-12-26 已由使用者在 iPhone 主畫面模式實測通過，不需要整頁跳轉或 Safari 分頁備案。
 - OAuth 使用 Google 的 Personal 模式，並由筆記專用帳號建立：只有該帳號能登入，沒有 7 天授權期限，也不需審查。正式 Client ID 只允許正式網站來源；本機開發使用假服務，需要連線真實 Google 時才另建 Client ID。
 
 ### 目錄
@@ -236,7 +236,7 @@ repo 在原型需要公開網址時設為公開，公開前先檢查內容與 co
 3. 將 repo 設為公開並啟用 GitHub Pages。
 4. 以 iPhone 進行原型實測。
 
-### 待原型確認
+### 原型已確認（2026-12-26，使用者以 iPhone 實測）
 
-- iPhone 主畫面模式能否穩定完成 GIS 彈窗登入。
-- CSP 與 Service Worker 在 iPhone Safari 上的實際行為。
+- iPhone 主畫面模式可以完成 GIS 彈窗登入。
+- 筆記 CSP 與 Service Worker 離線閱讀在 iPhone 上運作正常。
