@@ -1,6 +1,6 @@
 // 工作單 05：完整閱讀體驗。
 import {
-  test, expect, back, noteFrame, noteHeading, noteState, openNote, persistent, row, synced,
+  test, expect, back, noteFrame, noteHeading, noteState, openNote, persistent, row, synced, unpinned,
 } from './fixtures.js';
 import { entry, FAKE_ROOT_ID } from './server.js';
 
@@ -66,7 +66,7 @@ test('the toolbar hides on scrolling down and returns on scrolling up, without m
   await expect(page.locator('#reader-content')).toHaveClass(/overlay/);
   // 頂端內容在工具列下方。
   expect(await top(page, 'h1')).toBeGreaterThanOrEqual(await barBottom(page) - 1);
-  await expect(page.getByRole('button', { name: '同步' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '同步', exact: true })).toHaveCount(1);
   const size = await frameSize(page);
 
   await scrollNote(page, 1200);
@@ -175,7 +175,7 @@ test('reopening returns to the same page, query, hash and position, also offline
     await openNote(page, '筆記');
     await expect(noteHeading(page)).toHaveText('第二頁');
     await expect.poll(() => scrollY(page)).toBe(1700);
-    expect(await href(page)).toBe(`${site.url}viewer/n/sub/two.html?x=1#part`);
+    expect(unpinned(await href(page))).toBe(`${site.url}viewer/n/sub/two.html?x=1#part`);
     await back(page);
 
     await site.stop();
@@ -263,7 +263,7 @@ test('a last page that no longer exists falls back to the top of the entry page'
   });
   await openNote(page, '筆記');
   await expect(noteHeading(page)).toHaveText('首頁');
-  expect(await href(page)).toBe(`${site.url}viewer/n/`);
+  expect(unpinned(await href(page))).toBe(`${site.url}viewer/n/`);
   expect(await scrollY(page)).toBe(0);
 });
 
@@ -321,7 +321,7 @@ test('external links open a new window without opener or referrer', async ({ pag
   await note.getByText('取消').click();
   await inNote(page, () => {});
   expect(opened).toHaveLength(6);
-  expect(await href(page)).toBe(`${site.url}viewer/n/`);
+  expect(unpinned(await href(page))).toBe(`${site.url}viewer/n/`);
   await expect(notice(page)).toBeHidden();
 });
 
@@ -375,7 +375,7 @@ test('internal links stay in the frame whatever their target, and anchors work',
   await expect(noteHeading(page)).toHaveText('有基準');
   await note.getByRole('link', { name: '頁內' }).click();
   await expect.poll(() => scrollY(page)).toBeGreaterThan(1500);
-  expect(await href(page)).toBe(`${site.url}viewer/n/based.html#far`);
+  expect(unpinned(await href(page))).toBe(`${site.url}viewer/n/based.html#far`);
   await scrollNote(page, 0);
   await note.getByRole('link', { name: '相對' }).click();
   await expect(noteHeading(page)).toHaveText('子目錄的第二頁');
@@ -406,7 +406,7 @@ test('addresses outside the note never load in the frame', async ({ page, site, 
     await control.click();
     await expect(notice(page), name).toContainText('筆記以外的位置');
     await expect(noteHeading(page), name).toHaveText('範圍');
-    expect(await href(page), name).toBe(root);
+    expect(unpinned(await href(page)), name).toBe(root);
     expect(page.url(), name).toBe(site.url);
     // 連結根本不導覽：原本的頁面沒有被換掉再載回來。
     if (!name.startsWith('程式')) expect(await note.locator(':root').evaluate(() => window.kept), name).toBe(true);

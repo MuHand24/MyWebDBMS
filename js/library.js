@@ -3,7 +3,7 @@ import { getNotes } from './store.js';
 
 const PREFIX = 'note:';
 // 不支援 Web Locks 時，無法得知別的分頁是否正在下載，只清除夠舊的殘留。
-const STALE_MS = 24 * 60 * 60 * 1000;
+export const STALE_MS = 24 * 60 * 60 * 1000;
 
 export const noteRoot = (noteId) => new URL(`viewer/${noteId}/`, location.href).href;
 /** 快取鍵；Service Worker 以相同寫法查詢。 */
@@ -20,10 +20,46 @@ export function holdCache(cacheName) {
   });
 }
 
+/**
+ * 固定版本的筆記根網址。閱讀中的頁面與它載入的一切都在這個網址之下，
+ * 之後的更新不會混進來。快取鍵仍是 noteRoot。
+ */
+export function versionRoot(noteId, cacheName) {
+  const [stamp, random] = cacheName.split(':').slice(2);
+  return new URL(`viewer/${noteId}~${stamp}-${random}/`, location.href).href;
+}
+
+/** 閱讀期間以共享鎖占住版本，任何分頁都不會刪掉它；App 被終止時自動釋放。 */
+export function holdVersion(cacheName) {
+  if (!navigator.locks) return Promise.resolve(() => {});
+  return new Promise((resolve) => {
+    navigator.locks.request(cacheName, { mode: 'shared' }, () => new Promise((release) => resolve(release)))
+      .catch(() => resolve(() => {}));
+  });
+}
+
+/** 同一份筆記一次只由一個分頁更新。不支援時靠寫入紀錄前的版本比對。 */
+export function withNoteLock(noteId, signal, action) {
+  if (!navigator.locks) return action();
+  return navigator.locks.request(`update:${noteId}`, { signal }, action);
+}
+
 async function removeUnreferenced(cacheName) {
   // 取得鎖之後重新讀取紀錄：剛完成的下載已經寫入。
   const records = await getNotes();
-  if (!records.some((record) => record.cacheName === cacheName)) await caches.delete(cacheName);
+  // 不支援 Web Locks 時看不出誰在閱讀，剛換下的版本保留一段時間。
+  const kept = (record) => record.cacheName === cacheName || (!navigator.locks
+    && record.retired?.some((old) => old.cacheName === cacheName && Date.now() - old.at < STALE_MS));
+  if (!records.some(kept)) await caches.delete(cacheName);
+}
+
+/** 刪除沒有紀錄引用、也沒有任何分頁在使用的版本。 */
+async function removeIfUnused(cacheName) {
+  if (navigator.locks) {
+    await navigator.locks.request(cacheName, { ifAvailable: true }, (lock) => lock && removeUnreferenced(cacheName));
+  } else if (Date.now() - Number(cacheName.split(':')[2]) > STALE_MS) {
+    await removeUnreferenced(cacheName);
+  }
 }
 
 /** 清除沒有紀錄引用的筆記快取。紀錄讀不到時什麼都不刪。 */
@@ -31,12 +67,7 @@ export async function cleanUp() {
   await getNotes();
   for (const name of await caches.keys()) {
     if (name === 'note-sample') await caches.delete(name); // 原型的範例筆記
-    else if (!name.startsWith(PREFIX)) continue;
-    else if (navigator.locks) {
-      await navigator.locks.request(name, { ifAvailable: true }, (lock) => lock && removeUnreferenced(name));
-    } else if (Date.now() - Number(name.split(':')[2]) > STALE_MS) {
-      await removeUnreferenced(name);
-    }
+    else if (name.startsWith(PREFIX)) await removeIfUnused(name);
   }
 }
 

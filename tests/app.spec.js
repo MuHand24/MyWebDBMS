@@ -1,7 +1,7 @@
 // 首次設定、登入、安裝到主畫面與離線啟動。
 import {
   test, expect, back, entryNames, folderField, noteFrame, noteHeading, noteState, openNote, persistent, row,
-  saveButton, setup, status, synced, syncButton,
+  saveButton, setup, status, synced, syncButton, pinned,
 } from './fixtures.js';
 import { FAKE_ROOT_ID, FAKE_TOKEN, Site } from './server.js';
 
@@ -89,7 +89,9 @@ test('a note is served under a sub path and allows only its own resources', asyn
   await synced(page, site);
   await openNote(page, sample);
   const root = `${site.url}viewer/demo/`;
-  await expect(page.locator('#reader iframe')).toHaveAttribute('src', root);
+  await expect(page.locator('#reader iframe')).toHaveAttribute('src', pinned('demo'));
+  // 固定版本的網址和沒有版本的網址，各自只放行自己的路徑。
+  const fixed = await page.locator('#reader iframe').getAttribute('src');
   const note = noteFrame(page);
   for (const check of ['local-css', 'local-js', 'eval', 'wasm']) {
     await expect(note.locator(`[data-check=${check}]`)).toHaveText('正常');
@@ -98,34 +100,36 @@ test('a note is served under a sub path and allows only its own resources', asyn
     await expect(note.locator(`[data-check=${check}]`)).toHaveText('已封鎖');
   }
 
-  const own = [root, 'data:', 'blob:'];
-  const expected = {
-    'default-src': ["'none'"],
-    'script-src': [...own, "'unsafe-inline'", "'unsafe-eval'", "'wasm-unsafe-eval'"],
-    'style-src': [...own, "'unsafe-inline'"],
-    'img-src': own,
-    'font-src': own,
-    'media-src': own,
-    'connect-src': own,
-    'worker-src': own,
-    'frame-src': own,
-    'manifest-src': [root],
-    'base-uri': [root],
-    'object-src': ["'none'"],
-    'form-action': ["'none'"],
-  };
-  const sorted = (entries) => Object.fromEntries(entries.map(([key, values]) => [key, [...values].sort()]));
-  for (const name of ['', 'page2.html', 'style.css', 'script.js', 'no-such-file.html']) {
-    const csp = await page.evaluate(
-      async (url) => (await fetch(url)).headers.get('content-security-policy'),
-      root + name,
-    );
-    const directives = csp.split(';').map((directive) => {
-      const [key, ...values] = directive.trim().split(/\s+/);
-      return [key, values];
-    });
-    expect(directives.length).toBe(Object.keys(expected).length); // 沒有重複的指令
-    expect(sorted(directives)).toEqual(sorted(Object.entries(expected)));
+  for (const base of [root, fixed]) {
+    const own = [base, 'data:', 'blob:'];
+    const expected = {
+      'default-src': ["'none'"],
+      'script-src': [...own, "'unsafe-inline'", "'unsafe-eval'", "'wasm-unsafe-eval'"],
+      'style-src': [...own, "'unsafe-inline'"],
+      'img-src': own,
+      'font-src': own,
+      'media-src': own,
+      'connect-src': own,
+      'worker-src': own,
+      'frame-src': own,
+      'manifest-src': [base],
+      'base-uri': [base],
+      'object-src': ["'none'"],
+      'form-action': ["'none'"],
+    };
+    const sorted = (entries) => Object.fromEntries(entries.map(([key, values]) => [key, [...values].sort()]));
+    for (const name of ['', 'page2.html', 'style.css', 'script.js', 'no-such-file.html']) {
+      const csp = await page.evaluate(
+        async (url) => (await fetch(url)).headers.get('content-security-policy'),
+        base + name,
+      );
+      const directives = csp.split(';').map((directive) => {
+        const [key, ...values] = directive.trim().split(/\s+/);
+        return [key, values];
+      });
+      expect(directives.length).toBe(Object.keys(expected).length); // 沒有重複的指令
+      expect(sorted(directives)).toEqual(sorted(Object.entries(expected)));
+    }
   }
 
   // 紀錄器本身收得到請求，但筆記的請求一個也沒抵達。

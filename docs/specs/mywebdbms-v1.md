@@ -140,10 +140,10 @@ date: 2026-12-26
 
 ### 虛擬路徑與回應
 
-- 虛擬路徑為 `{basePath}/viewer/{noteId}/{relativePath}`；`basePath` 由部署位置動態取得。單檔筆記對應至 `index.html`。
+- 虛擬路徑為 `{basePath}/viewer/{noteId}~{版本}/{relativePath}`；`basePath` 由部署位置動態取得。網址固定版本，閱讀中的頁面與它載入的資源不會混到更新後的內容。單檔筆記對應至 `index.html`。
 - 路徑結尾為 `/` 時補上 `index.html`，查詢快取時忽略 query string。
 - 路徑比對必須正確處理中文、空白與網址編碼，並統一 Unicode 正規化形式。
-- 有效版本以本機紀錄為準，Service Worker 由此決定讀取哪個快取。
+- 有效版本以本機紀錄為準。開啟筆記時使用有效版本的網址；舊版快取保留到沒有分頁在閱讀為止。
 - 找不到檔案時回傳 404 說明頁，不向網路查詢。
 - 依副檔名指定 MIME 類型，沿用 TDD 的映射表，並補上 GIF、ICO、WOFF、TXT、CSV。未知格式沿用 Drive 的類型。
 

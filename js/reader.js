@@ -1,4 +1,5 @@
 // 閱讀器：在主程式的框架內顯示筆記，並記住每份筆記的閱讀位置。
+import { versionRoot, cleanUp } from './library.js';
 import { watchLinks } from './links.js';
 import { getSetting, setSetting } from './store.js';
 import {
@@ -7,6 +8,7 @@ import {
 
 const SAVE_DELAY_MS = 300;
 const CHECK_MS = 250;
+const BUSY_LIMIT_MS = 30_000; // 換頁遲遲沒有新文件時，不再逐畫面檢查
 const SCAN_MS = 1000; // 找捲動容器要走訪整份文件，不必太頻繁
 const SETTLED_MS = 1000; // 已載入完成且停在目標這麼久，恢復就結束
 const RESTORE_LIMIT_MS = 30_000;
@@ -22,6 +24,33 @@ const notice = element('reader-notice');
 let view = null; // 開啟中的筆記
 let generation = 0; // 只開啟最後要求的那一份
 let listY = 0;
+let actions = { onSync: () => {}, onReload: () => {} };
+
+export function setupReader(handlers) {
+  actions = handlers;
+}
+
+/** 開啟中的筆記與它固定的版本。 */
+export const readingNote = () => view && { id: view.id, title: view.title, cacheName: view.cacheName };
+
+/** 閱讀器裡的更新訊息；action 是「重新授權」要做的事。 */
+export function showUpdate(message, action = null) {
+  if (!view) return;
+  view.reauthorize = action;
+  element('reader-update-text').textContent = view.outdated ? `內容已更新。${message}` : message;
+  element('reader-reload').hidden = !view.outdated;
+  element('reader-reauth').hidden = !action;
+  element('reader-update').hidden = false;
+  showBar();
+  layoutBar(view.page?.scroller);
+}
+
+/** 目前有效版本和開啟中的不同：提示重新載入，不打斷閱讀。 */
+export function versionChanged(cacheName) {
+  if (!view || !cacheName || view.outdated || cacheName === view.cacheName) return;
+  view.outdated = true;
+  showUpdate('');
+}
 
 const positionKey = (id) => `position:${id}`;
 
@@ -52,12 +81,17 @@ async function savedPosition(id, root) {
   }
 }
 
-export async function openNote({ id, title, url, warnings = [] }) {
+export async function openNote({ id, title, cacheName, release, warnings = [] }) {
   generation += 1;
   const turn = generation;
+  const url = versionRoot(id, cacheName);
   const saved = await savedPosition(id, url);
-  if (turn !== generation) return;
+  if (turn !== generation) {
+    release();
+    return;
+  }
   closeView();
+  element('reader-update').hidden = true;
 
   const notes = element('reader-warnings');
   notes.hidden = !warnings.length;
@@ -79,7 +113,10 @@ export async function openNote({ id, title, url, warnings = [] }) {
   reader.hidden = false;
   resetBar();
   view = {
-    id, title, root: url, frame,
+    id, title, root: url, frame, cacheName, release,
+    outdated: false,
+    reauthorize: null,
+    leaving: false, // 框架正在換頁
     page: null, // 框架目前的文件
     lastUrl: url,
     escaping: false,
@@ -89,16 +126,24 @@ export async function openNote({ id, title, url, warnings = [] }) {
       : null,
     checked: 0,
     timer: null,
+    request: 0,
+    interval: setInterval(check, CHECK_MS),
+    woke: 0,
   };
-  view.request = requestAnimationFrame(tick);
+  frame.addEventListener('load', wake);
+  wake();
 }
 
 function closeView() {
   if (!view) return;
   save();
   cancelAnimationFrame(view.request);
+  clearInterval(view.interval);
+  const { release } = view;
   view = null;
   content.replaceChildren();
+  release();
+  cleanUp().catch(() => {}); // 閱讀期間換下的版本現在可以刪了
 }
 
 function close() {
@@ -124,10 +169,28 @@ function escape(url) {
   showNotice(url);
 }
 
-/** 每個畫面更新檢查一次：框架的新文件一出現就接手，不必等圖片載入完。 */
+/**
+ * 省電：平時只靠事件與低頻率檢查；換頁、載入與恢復位置期間才逐畫面檢查，
+ * 框架的新文件一出現就接手，不必等圖片載入完。
+ */
+function wake() {
+  if (!view) return;
+  view.woke = performance.now();
+  view.request ||= requestAnimationFrame(tick);
+}
+
 function tick() {
   if (!view) return;
-  view.request = requestAnimationFrame(tick);
+  view.request = 0;
+  check();
+  if (!view) return;
+  const busy = view.restore || ((!view.page || view.leaving || view.page.doc.readyState === 'loading')
+    && performance.now() - view.woke < BUSY_LIMIT_MS);
+  if (busy) view.request = requestAnimationFrame(tick);
+}
+
+function check() {
+  if (!view) return;
   let doc = null;
   let url = '';
   try {
@@ -159,7 +222,7 @@ function tick() {
   }
   if (view.restore) restore();
   const now = performance.now();
-  if (now - view.checked < CHECK_MS) return;
+  if (now - view.checked < CHECK_MS - 50) return; // 計時器稍早一點也算數
   view.checked = now;
   if (doc.readyState !== 'loading') {
     const lost = !page.scroller?.isConnected;
@@ -177,6 +240,7 @@ function attach(doc, url) {
   // 換頁時收起提示；把框架拉回原頁時要留著。
   if (view.page && !view.escaping) notice.hidden = true;
   view.page = page;
+  view.leaving = false;
   view.checked = 0;
   view.escaping = false;
   if (url.startsWith(view.root)) view.lastUrl = url;
@@ -200,7 +264,20 @@ function attach(doc, url) {
   win.addEventListener('hashchange', () => {
     win.requestAnimationFrame(() => { if (view?.page === page) revealTarget(page.scroller); });
   });
-  win.addEventListener('pagehide', () => { if (view?.page === page) save(); });
+  win.addEventListener('pagehide', () => {
+    if (view?.page !== page) return;
+    save();
+    view.leaving = true;
+    wake();
+  });
+  for (const type of ['pageshow', 'popstate', 'hashchange']) {
+    win.addEventListener(type, () => {
+      if (view?.page !== page) return;
+      view.leaving = false;
+      wake();
+    });
+  }
+  doc.addEventListener('DOMContentLoaded', wake);
   scheduleSave();
 }
 
@@ -244,7 +321,7 @@ function scheduleSave() {
 }
 
 /** 保存目前的頁面與位置。恢復中不寫入，避免蓋掉還沒到達的目標。 */
-function save() {
+async function save() {
   if (!view?.page || view.restore) return;
   clearTimeout(view.timer);
   const { id, root, page } = view;
@@ -255,7 +332,7 @@ function save() {
   if (!current.startsWith(root) || doc.querySelector('meta[name="mywebdbms-error"]')) return;
   const scroller = page.scroller?.isConnected ? page.scroller : doc.scrollingElement;
   const at = scroller ? scrollOf(scroller) : { x: 0, y: 0 };
-  setSetting(positionKey(id), { path: current.slice(root.length), x: at.x, y: at.y, target: pathTo(scroller) })
+  await setSetting(positionKey(id), { path: current.slice(root.length), x: at.x, y: at.y, target: pathTo(scroller) })
     .catch(() => {}); // 存不了不影響閱讀
 }
 
@@ -264,6 +341,17 @@ document.addEventListener('securitypolicyviolation', (event) => {
   if (view && event.effectiveDirective === 'frame-src') showNotice(event.blockedURI || '外部網站');
 });
 element('reader-back').addEventListener('click', close);
+element('reader-sync').addEventListener('click', () => { if (view) actions.onSync(readingNote()); });
+element('reader-reauth').addEventListener('click', () => view?.reauthorize?.());
+element('reader-reload').addEventListener('click', async () => {
+  const current = view;
+  await save(); // 新版開在同一頁、同一位置
+  if (view === current && view) actions.onReload(readingNote());
+});
+element('reader-update-close').addEventListener('click', () => {
+  element('reader-update').hidden = true;
+  layoutBar(view?.page?.scroller);
+});
 element('reader-notice-close').addEventListener('click', () => {
   notice.hidden = true;
   layoutBar(view?.page?.scroller);

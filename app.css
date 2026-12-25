@@ -20,6 +20,7 @@ p, li, h2 { overflow-wrap: anywhere; }
 [role="status"]:empty { margin: 0; }
 .toolbar { display: flex; gap: 0.5rem; }
 #entries { list-style: none; margin: 0; padding: 0; }
+#sync-failures:empty { display: none; }
 #entries li { border-bottom: 1px solid #ccc; }
 .entry { display: flex; align-items: center; gap: 0.75rem; width: 100%; min-height: 44px; padding: 0.5rem 0.25rem; text-align: left; }
 button.entry { border: 0; background: none; color: inherit; cursor: pointer; }
@@ -75,9 +76,10 @@ body:has(#update:not([hidden])) #reader { bottom: calc(3.5rem + env(safe-area-in
 #reader-bar.collapsed { transform: translateY(-100%); }
 @media (prefers-reduced-motion: reduce) { #reader-bar { transition: none; } }
 .bar-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem; }
-#reader-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-#reader-notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-#reader-notice button { flex: none; }
+#reader-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#reader-sync, #reader-back { flex: none; }
+#reader-notice span, #reader-update span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#reader-notice button, #reader-update button { flex: none; }
 /* 預設排在工具列下方；需要捲動時用整個高度，頂端以位移讓出工具列。 */
 #reader-content { position: absolute; inset: var(--bar, 0px) 0 0 0; }
 #reader-content.overlay { top: 0; }

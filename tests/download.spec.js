@@ -1,7 +1,7 @@
 // 工作單 04：下載並開啟筆記。
 import {
   test, expect, back, cacheNames, fastForward, fastForwardUntil, noteFrame, noteHeading, noteState, openNote, persistent,
-  row, status, synced,
+  pinned, row, status, synced, unpinned,
 } from './fixtures.js';
 import { entry, FAKE_ROOT_ID } from './server.js';
 
@@ -110,7 +110,7 @@ test('a single file note opens as index.html and later opens without google', as
   await synced(page, site);
   await openNote(page, '旅行 清單');
   await expect(noteHeading(page)).toHaveText('旅行');
-  await expect(page.locator('#reader iframe')).toHaveAttribute('src', `${site.url}viewer/trip/`);
+  await expect(page.locator('#reader iframe')).toHaveAttribute('src', pinned('trip'));
   await back(page);
 
   // 重新載入後沒有 token：開啟不登入，也不發出任何請求。
@@ -178,9 +178,11 @@ test('paths with special characters, directories and query strings', async ({ pa
   }
 
   // 在框架裡直接走目錄網址，相對連結以目錄為基準。
-  await page.locator('#reader iframe').evaluate((frame) => { frame.src = 'viewer/n/sub?from=nav'; });
+  await page.locator('#reader iframe').evaluate((frame) => {
+    frame.src = new URL('sub?from=nav', frame.contentWindow.location.href).href;
+  });
   await expect(noteHeading(page)).toHaveText('子目錄');
-  expect(await noteFrame(page).locator('body').evaluate(() => window.location.href))
+  expect(unpinned(await noteFrame(page).locator('body').evaluate(() => window.location.href)))
     .toBe(`${site.url}viewer/n/sub/?from=nav`);
 });
 
@@ -614,7 +616,14 @@ test('the service worker does not hang when device storage does not answer', asy
   site.changes['sw.js'] = (body) => `IDBFactory.prototype.open = () => ({});\n${body}`;
   await synced(page, site);
   await openNote(page, '旅行 清單');
-  await expect(noteFrame(page).locator('body')).toContainText('裝置儲存沒有回應');
+  // 閱讀器固定版本，不必讀取紀錄；沒有版本的網址要查紀錄，查不到時放棄並說明。
+  await expect(noteHeading(page)).toHaveText('旅行 清單.html');
+  const response = await page.evaluate(async () => {
+    const result = await fetch('viewer/trip/');
+    return { status: result.status, text: await result.text() };
+  });
+  expect(response.status).toBe(503);
+  expect(response.text).toContain('裝置儲存沒有回應');
 });
 
 test('the upgraded database keeps the folder and catalog even if another tab blocks it', async ({ context, page, site }) => {

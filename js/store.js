@@ -79,10 +79,28 @@ export const getSetting = (key) => run('settings', 'readonly', (store) => store.
 export const setSetting = (key, value) => run('settings', 'readwrite', (store) => store.put(value, key));
 export const getNote = (id) => run('notes', 'readonly', (store) => store.get(id));
 export const getNotes = () => run('notes', 'readonly', (store) => store.getAll());
-export const putNote = (record) => run(
-  'notes',
-  'readwrite',
-  (store) => store.put(record, record.id),
-  RECORD_TIMEOUT_MS,
-);
-export const deleteNote = (id) => run('notes', 'readwrite', (store) => store.delete(id));
+
+/**
+ * 在同一個交易內讀取並改寫紀錄，不會蓋掉另一個分頁剛寫入的版本。
+ * change(目前的紀錄) 回傳新紀錄或 null（不寫入）；回傳值就是寫入的紀錄。
+ */
+export function updateNote(id, change) {
+  let written = null;
+  return run('notes', 'readwrite', (store) => {
+    const request = store.get(id);
+    request.onsuccess = () => {
+      written = change(request.result) || null;
+      if (written) store.put(written, id);
+    };
+    return { get result() { return written; } };
+  }, RECORD_TIMEOUT_MS);
+}
+
+/** 只刪除仍指向 cacheName 的紀錄。 */
+export const deleteNote = (id, cacheName) => run('notes', 'readwrite', (store) => {
+  const request = store.get(id);
+  request.onsuccess = () => {
+    if (request.result?.cacheName === cacheName) store.delete(id);
+  };
+  return request;
+});

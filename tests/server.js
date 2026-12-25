@@ -223,7 +223,8 @@ export class FakeGoogle extends Server {
       return {
         ...file,
         size: String(file.size ?? Buffer.byteLength(content)),
-        md5Checksum: createHash('md5').update(content).digest('hex'),
+        // noMd5：模擬 Drive 沒有提供 MD5 的檔案。
+        md5Checksum: file.noMd5 ? undefined : createHash('md5').update(content).digest('hex'),
       };
     };
     const pick = (file) => {
@@ -285,6 +286,24 @@ export class FakeGoogle extends Server {
     if (!file) return fail(404, 'notFound');
     if (file.mimeType.startsWith('application/vnd.google-apps.')) return fail(403, 'fileNotDownloadable');
     return [200, headers, content];
+  }
+
+  /** 已請求內容的檔案 ID，依 ID 排序。 */
+  fetched() {
+    return this.requests
+      .filter(({ search }) => search === '?alt=media')
+      .map(({ path: requested }) => requested.split('/').pop())
+      .sort();
+  }
+
+  /** 雲端的異動：改內容、名稱、位置等。修改時間一併更新。 */
+  change(id, values) {
+    Object.assign(this.files.find((file) => file.id === id), { modifiedTime: '2026-05-05T00:00:00.000Z', ...values });
+  }
+
+  /** 雲端永久刪除。 */
+  remove(id) {
+    this.files = this.files.filter((file) => file.id !== id);
   }
 
   /** 已收到的清單請求所查詢的資料夾 ID（每一頁一筆）。 */

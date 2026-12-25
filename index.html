@@ -37,6 +37,7 @@
       </div>
       <p id="synced-at"></p>
       <p id="sync-status" role="status"></p>
+      <ul id="sync-failures"></ul>
       <button id="reauth" type="button" hidden>重新授權</button>
       <p id="notice" role="status"></p>
       <p id="note-message" role="status"></p>
@@ -73,6 +74,13 @@
         <div class="bar-row">
           <button id="reader-back" type="button">返回</button>
           <span id="reader-title"></span>
+          <button id="reader-sync" type="button">同步</button>
+        </div>
+        <div id="reader-update" class="bar-row" hidden>
+          <span id="reader-update-text" role="status"></span>
+          <button id="reader-reload" type="button" hidden>重新載入</button>
+          <button id="reader-reauth" type="button" hidden>重新授權</button>
+          <button id="reader-update-close" type="button">關閉</button>
         </div>
         <div id="reader-notice" class="bar-row" hidden>
           <span id="reader-notice-text" role="status"></span>

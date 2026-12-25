@@ -16,6 +16,7 @@ const SHELL_FILES = [
   'js/links.js',
   'js/reader.js',
   'js/store.js',
+  'js/sync.js',
   'js/toolbar.js',
   'js/update.js',
   'icons/apple-touch-icon.png',
@@ -24,26 +25,27 @@ const SHELL_FILES = [
 ];
 
 // <shell-version> 由 `npm run shell:update` 產生，請勿手改。
-const SHELL_VERSION = 'c1b3a34c8a76d087';
+const SHELL_VERSION = '00b65957802d48fc';
 const SHELL_HASHES = {
-  'index.html': '92287c8c5140f34a641513a66710eb56899389442786163969ffeb5709102e1d',
-  'app.css': 'c3a5e8ecd85698f9c140690b5096d371af8d7d69b9026d48d492c2ece81181d3',
+  'index.html': '3d4dcbf01ee12d1a4a9244bd9ee948df2db287ed4f20532b5f80f2f6da9d8f36',
+  'app.css': '38ed7240cd59938d59ddf1912794267248edcd381b23692c5752939aa2c50514',
   'manifest.webmanifest': '65054e035e598c7f37563cefdce857de32c764520fa90696a625dd286bccf9b4',
-  'js/app.js': 'bf972d7f87e324d53539f49677be2c3e8844329a167255bd4ae2ec9529a86e8f',
+  'js/app.js': 'acb94c231683b0b1b1f2c195aad6de2526438d6482de0850ba01154e525d134f',
   'js/auth.js': 'e9a78943519f15365231ae0bb8a49617c8f843720fedad75aa53cee7a2e7df7c',
   'js/browse.js': '08ca34861c0315b41727fbff1a02b78e5c9d48c535ad294daf5cc37b28fbef43',
   'js/catalog.js': '4f84d86d9da5150b2c6b9e7ac41e0100b3b9ae6707fcdd90072b7052d8d3a243',
   'js/config.js': 'c9200248f6c6ee9fa19dc5dc3cb0882dcbfb11a42a86dddc6f91fda6b3a9f921',
-  'js/download.js': '0c22380bda9667efc775381df7b0caea669e092f59314cb09610c9f77b501d1a',
-  'js/downloads.js': 'ff490e8034a4077917065228abae0ec1e8b5ff33891da6fb8224ee289137c440',
+  'js/download.js': 'df617302a3edf3bbced768425ece2db60cadc3f077b47ac846e5c3062ceb28b8',
+  'js/downloads.js': 'c883d6bbdfe068aa256c93cc5246d60ecdb50f345f9767b6f674258780e7930f',
   'js/drive.js': 'da2cc137c5ecb7d4163a492e844181480f7e63be1db5753680c1ccc48fb702d0',
   'js/folder-input.js': '93532e536bd0f455cc6eb1ed2fdb65e630b8aed3c59fc5027cf7b4c67456a07b',
-  'js/library.js': '21865451898f2f06a79dbd3ecbcd73a2c5812c33813bfdc910433f65fca9cb08',
+  'js/library.js': 'e60cc8bc0d7413a4ebca4e46c3b980d1e92f18aace81d0ff3c49fba755097e5f',
   'js/links.js': 'ca63cb4d4787a1fdae147b3003e0f4a8c5c5bb1daa3fffce456963f5ddae2fff',
-  'js/reader.js': '9e2229eefe3d572549dbc804fd8a2f643798e6c729e8723993728501396c3c72',
-  'js/store.js': '3b9a060fb149c20302c9cd3bcad2075a71a59ccb42074cee385725d9ac3fe90a',
+  'js/reader.js': 'ac0737602f4a9a6529aebd115e6c405f36abdefc633b522a283185d75c67db08',
+  'js/store.js': 'd1d48a15fbb640da43cdb8cc75fff1cc01a131a05ac1e71d4209f418c4ebed6b',
+  'js/sync.js': '16881db027063f4c0f3de3abb3b9a486f3b1fa222b5f52cdbd771d2b2665ecd3',
   'js/toolbar.js': 'cfdbbd8b653b9fb12a655f8004d5589472f9acdcbb38aeb9db0b24801a7d8815',
-  'js/update.js': 'eea46c5c017b90262f08fd1d66982eff2918e1092153848160922a7c345f9a40',
+  'js/update.js': '5205bc06578f92dafa4acbedb47cf1b1a0f906d412664be23f7b49db66b93c63',
   'icons/apple-touch-icon.png': '948edbab09a6a57fae78e95ce9d641634cf23f51cdfc00b03337fa359d624b4b',
   'icons/icon-192.png': '9245be9622fe82a06297cdaee4426a8029ac711e0232276ed148e43f4b367744',
   'icons/icon-512.png': '1bf7f8726b9819ebd2b95ca900b5184918849ad7912d03da9df1f81565b7741d',
@@ -129,6 +131,8 @@ self.addEventListener('message', (event) => {
   if (event.data === 'claim') event.waitUntil(self.clients.claim());
   else if (event.data === 'skip-waiting') event.waitUntil(self.skipWaiting());
   else if (event.data === 'version') event.ports[0]?.postMessage(SHELL_VERSION);
+  // 頁面用來確認控制它的版本認得固定版本的筆記網址；舊版不回答。
+  else if (event.data === 'pins') event.ports[0]?.postMessage(true);
 });
 
 function noteCsp(noteRoot) {
@@ -204,10 +208,13 @@ const redirect = (location) => new Response(null, { status: 302, headers: { Loca
 
 async function serveNote(url) {
   const { pathname, search } = new URL(url);
-  const [noteId, ...raw] = pathname.slice(new URL(VIEWER).pathname.length).split('/');
-  if (!/^[A-Za-z0-9_-]+$/.test(noteId)) return notFound("default-src 'none'");
+  const [segment, ...raw] = pathname.slice(new URL(VIEWER).pathname.length).split('/');
+  // `ID~版本` 固定讀取那一版；沒有版本時讀取目前的版本。
+  const [, noteId, stamp, random] = /^([A-Za-z0-9_-]+)(?:~([0-9]+)-([a-z0-9]*))?$/.exec(segment) ?? [];
+  if (!noteId) return notFound("default-src 'none'");
 
-  const noteRoot = `${VIEWER}${noteId}/`;
+  const noteRoot = `${VIEWER}${segment}/`;
+  const keyRoot = `${VIEWER}${noteId}/`; // 快取鍵不含版本
   const csp = noteCsp(noteRoot);
   if (!raw.length) return redirect(noteRoot + search);
   const directory = raw.at(-1) === '';
@@ -227,18 +234,20 @@ async function serveNote(url) {
   if (segments.some((segment) => !segment || segment.includes('/'))) return missing();
   const path = segments.map(encodeURIComponent).join('/');
 
-  let record;
-  try {
-    record = await readRecord(noteId);
-  } catch {
-    return errorPage(503, '無法讀取', '裝置儲存沒有回應。請返回清單，再開啟一次。', csp);
+  let cacheName = stamp === undefined ? undefined : `note:${noteId}:${stamp}:${random}`;
+  if (cacheName === undefined) {
+    try {
+      cacheName = (await readRecord(noteId))?.cacheName;
+    } catch {
+      return errorPage(503, '無法讀取', '裝置儲存沒有回應。請返回清單，再開啟一次。', csp);
+    }
+    if (!cacheName) return missing();
   }
-  if (!record) return missing();
 
-  const options = { cacheName: record.cacheName };
-  const stored = await caches.match(noteRoot + path, options);
+  const options = { cacheName };
+  const stored = await caches.match(keyRoot + path, options);
   if (!stored) {
-    if (!directory && await caches.match(`${noteRoot}${path}/index.html`, options)) {
+    if (!directory && await caches.match(`${keyRoot}${path}/index.html`, options)) {
       return redirect(`${noteRoot}${path}/${search}`);
     }
     return missing();

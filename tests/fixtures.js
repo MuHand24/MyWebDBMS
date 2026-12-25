@@ -19,6 +19,9 @@ export async function setup(page, value = FAKE_ROOT_ID) {
 }
 
 export const status = (page) => page.locator('#sync-status');
+/** 閱讀器固定版本的網址是 `viewer/ID~版本/`；還原成不含版本的寫法。 */
+export const unpinned = (url) => url.replace(/(\/viewer\/[^/~]+)~\d+-[a-z0-9]*/, '$1');
+export const pinned = (id) => new RegExp(`/MyWebDBMS/viewer/${id}~\\d+-[a-z0-9]*/$`);
 /** 清單中名稱完全相符的那一列。 */
 export const row = (page, name) => page.locator('#entries .entry')
   .filter({ has: page.locator('.name').getByText(name, { exact: true }) });

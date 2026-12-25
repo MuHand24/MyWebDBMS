@@ -1,9 +1,12 @@
-// 開啟筆記：已下載的直接開啟；未下載的顯示等待畫面，下載完成後開啟。
+// 開啟筆記：已下載的直接開啟；未下載的顯示等待畫面，下載完成後開啟。閱讀中可單獨更新該份筆記。
 import { config } from './config.js';
 import { createDownload, NoteError } from './download.js';
-import { cleanUp, isStored, noteRoot } from './library.js';
-import { cancelOpen, openNote, rememberList, restoreList } from './reader.js';
-import { deleteNote, getNotes } from './store.js';
+import { cleanUp, holdVersion, isStored } from './library.js';
+import {
+  cancelOpen, openNote, readingNote, rememberList, restoreList, setupReader, showUpdate, versionChanged,
+} from './reader.js';
+import { deleteNote, getNote, getNotes } from './store.js';
+import { needsSignIn } from './sync.js';
 import { ensureControlled } from './update.js';
 
 const element = (id) => document.getElementById(id);
@@ -11,6 +14,8 @@ const show = (id, message) => { element(id).textContent = message; };
 
 const records = new Map(); // noteId -> 同步紀錄
 const jobs = new Map(); // noteId -> 尚未完成的下載
+const updates = new Map(); // noteId -> 閱讀器裡要求的更新
+const channel = new BroadcastChannel('mywebdbms-notes'); // 通知其他分頁紀錄有變動
 let viewing = null; // 等待畫面正在顯示的工作
 let opening = 0; // 只開啟使用者最後點的那一份
 let session = null; // 授權
@@ -33,6 +38,11 @@ export function setupDownloads(options) {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refreshRecords(); // 可能在另一個分頁下載了
   });
+  channel.addEventListener('message', () => refreshRecords().catch(() => {}));
+  setupReader({
+    onSync: syncNote,
+    onReload: ({ id, title }) => openStored(id, title, true),
+  });
 }
 
 async function refreshRecords() {
@@ -40,6 +50,14 @@ async function refreshRecords() {
   records.clear();
   for (const record of notes) records.set(record.id, record);
   onChange();
+  const reading = readingNote();
+  if (reading) versionChanged(records.get(reading.id)?.cacheName);
+}
+
+/** 這個分頁改了紀錄之後呼叫。 */
+export async function recordsChanged() {
+  await refreshRecords().catch(() => {});
+  channel.postMessage('changed');
 }
 
 /** 啟動時讀取紀錄並清除殘留的快取。讀不到時清單顯示未下載。 */
@@ -51,7 +69,7 @@ export async function loadRecords() {
 }
 
 export function noteState(id) {
-  if (records.has(id)) return '已下載';
+  if (records.has(id)) return records.get(id).stale ? '有更新' : '已下載';
   const state = jobs.get(id)?.state;
   if (state === 'running') return '下載中';
   return state === 'auth' || state === 'signing' ? '已暫停' : '未下載';
@@ -121,7 +139,7 @@ async function run(job, token) {
   const { download } = job;
   let record;
   try {
-    record = await download.run(token);
+    ({ record } = await download.run(token));
   } catch (error) {
     if (jobs.get(job.id) !== job) return; // 已取消
     if (error.status === 401) {
@@ -139,6 +157,7 @@ async function run(job, token) {
     return;
   }
   records.set(job.id, record);
+  channel.postMessage('changed');
   if (jobs.get(job.id) === job) jobs.delete(job.id);
   navigator.storage?.persist?.().catch(() => {}); // 請系統盡量保留，不一定獲准
   if (viewing === job) {
@@ -159,26 +178,106 @@ function cancel(job) {
   restoreList();
 }
 
-async function openStored(id, title) {
+/** reload：閱讀中換到新版，使用者已離開就不再開啟。 */
+async function openStored(id, title, reload = false) {
   const turn = opening;
-  const record = records.get(id);
+  const stale = () => turn !== opening || (reload && readingNote()?.id !== id);
+  let release = () => {};
+  let record;
   try {
-    if (!await isStored(record)) {
+    for (;;) {
+      record = await getNote(id); // 另一個分頁可能剛換了版本
+      if (!record) break;
+      release = await holdVersion(record.cacheName); // 先占住，之後才不會被刪除
+      if (await isStored(record)) break;
+      release();
+      if ((await getNote(id))?.cacheName === record.cacheName) {
+        await deleteNote(id, record.cacheName).catch(() => {});
+        record = null;
+        break;
+      }
+    }
+    if (!record) {
       records.delete(id);
-      await deleteNote(id).catch(() => {});
       onChange();
       show('note-message', `「${title}」的本機副本已遺失，請再點一次重新下載。`);
       return;
     }
     await ensureControlled();
   } catch (error) {
+    release();
     show('note-message', error.message);
     return;
   }
-  if (turn === opening) openNote({ id, title, url: noteRoot(id), warnings: record.warnings });
+  if (stale()) release();
+  else openNote({ id, title, cacheName: record.cacheName, release, warnings: record.warnings });
 }
 
-function errorMessage(error) {
+/** 閱讀器的「同步」：只更新這一份。必須由點擊事件直接呼叫。 */
+function syncNote({ id }) {
+  const current = updates.get(id);
+  if (current?.running) return;
+  const say = (message, action) => {
+    if (readingNote()?.id === id) showUpdate(message, action);
+  };
+  if (!navigator.onLine) {
+    say('目前離線，請連上網路後再同步。');
+    return;
+  }
+  const record = records.get(id);
+  if (!record) return;
+  const task = current ?? {
+    running: false,
+    job: createDownload({ apiBase: config.driveApiBase, entry: record, update: true }),
+  };
+  updates.set(id, task);
+
+  const run = async (token) => {
+    if (task.running || updates.get(id) !== task) return;
+    task.running = true;
+    say('正在檢查更新…');
+    try {
+      await task.job.check(token);
+      await recordsChanged();
+      await task.job.run(token);
+      updates.delete(id);
+      await recordsChanged();
+      // 開著的版本不是目前版本時，只需要「內容已更新」的提示。
+      say(readingNote()?.cacheName === records.get(id)?.cacheName ? '已是最新版本。' : '');
+    } catch (error) {
+      if (needsSignIn(error)) {
+        session.expire(token);
+        say('授權已失效，同步暫停。按「重新授權」後接續。', () => signInThen(run, say));
+      } else {
+        updates.delete(id);
+        await task.job.discard().catch(() => {});
+        await recordsChanged();
+        say(errorMessage(error));
+      }
+    } finally {
+      task.running = false;
+    }
+  };
+
+  const token = session.token();
+  if (token) run(token);
+  else signInThen(run, say);
+}
+
+function signInThen(task, say) {
+  const token = session.token();
+  if (token) {
+    task(token);
+  } else if (!session.ready()) {
+    session.load();
+    say('Google 登入尚未載入完成。請稍後再試。');
+  } else {
+    say('同步需要登入 Google。請在登入視窗完成登入。');
+    session.signIn(task, say);
+  }
+}
+
+export function errorMessage(error) {
   if (error instanceof NoteError) return error.message;
   if (error.name === 'QuotaExceededError') return '裝置空間不足，無法下載這份筆記。已下載的筆記不受影響。';
   const where = error.file ? `（檔案：${error.file}）` : '';

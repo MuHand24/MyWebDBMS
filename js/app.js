@@ -4,8 +4,11 @@ import { initBrowse, refreshBrowse, showCatalog } from './browse.js';
 import { RootError, scanCatalog } from './catalog.js';
 import { config } from './config.js';
 import { parseFolderInput } from './folder-input.js';
-import { leaveDownload, loadRecords, noteState, openEntry, setupDownloads } from './downloads.js';
-import { getSetting, onStorageBlocked, openStorage, setSetting } from './store.js';
+import {
+  errorMessage as noteError, leaveDownload, loadRecords, noteState, openEntry, recordsChanged, setupDownloads,
+} from './downloads.js';
+import { getNotes, getSetting, onStorageBlocked, openStorage, setSetting } from './store.js';
+import { createNoteSync, needsSignIn } from './sync.js';
 import { watchForUpdates } from './update.js';
 
 const element = (id) => document.getElementById(id);
@@ -20,8 +23,9 @@ let loadingAuth = false;
 let folderId = ''; // 設定的筆記根資料夾
 let catalog = null; // 上次完整掃描成功的目錄
 let token = null; // { value, expiresAt }，只放在記憶體
-const afterSignIn = new Set(); // 登入成功後要接著做的事
-let running = null; // 進行中掃描的 AbortController
+const afterSignIn = new Map(); // 登入成功後要接著做的事 -> 登入失敗時要做的事
+let running = null; // 進行中同步的 AbortController
+let paused = null; // 因授權暫停的筆記更新
 
 function updateButtons() {
   saveButton.disabled = !auth;
@@ -29,10 +33,18 @@ function updateButtons() {
   syncButton.disabled = !auth || Boolean(running);
 }
 
+/** 上次同步時間代表目錄與筆記兩者；筆記沒有全部更新時要說明。 */
+function syncedAt() {
+  const time = new Date(catalog.syncedAt).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' });
+  const { notes } = catalog;
+  let detail = '';
+  if (notes && !notes.complete) detail = '（目錄已更新，筆記尚未全部更新）';
+  else if (notes?.failed) detail = `（目錄已更新，${notes.failed} 份筆記沒有更新成功）`;
+  return `上次同步：${time}${detail}`;
+}
+
 function renderLibrary() {
-  show('synced-at', catalog
-    ? `上次同步：${new Date(catalog.syncedAt).toLocaleString('zh-TW', { dateStyle: 'medium', timeStyle: 'short' })}`
-    : '尚未同步。按「同步」登入並讀取目錄。');
+  show('synced-at', catalog ? syncedAt() : '尚未同步。按「同步」登入並讀取目錄。');
   const notices = [];
   if (catalog && catalog.rootId !== folderId) {
     notices.push('資料夾設定已變更。下方仍是先前資料夾的目錄，新資料夾同步成功後才會取代。');
@@ -80,14 +92,32 @@ function errorMessage(error) {
   return `同步失敗（HTTP ${status}），請稍後再試。`;
 }
 
-async function runScan() {
+function begin() {
   const controller = new AbortController();
   running = controller;
-  let scanned = 0;
   reauthButton.hidden = true;
   show('auth-status', '');
-  show('sync-status', '正在同步…');
+  element('sync-failures').replaceChildren();
   updateButtons();
+  return controller;
+}
+
+/** 保存目錄；失敗時回傳 false。 */
+async function saveCatalog(next) {
+  try {
+    await setSetting('catalog', next);
+    catalog = next;
+    return true;
+  } catch {
+    catalog ??= next;
+    return false;
+  }
+}
+
+async function runScan() {
+  const controller = begin();
+  let scanned = 0;
+  show('sync-status', '正在同步…');
   try {
     const next = await scanCatalog({
       apiBase: config.driveApiBase,
@@ -101,17 +131,23 @@ async function runScan() {
     });
     if (running !== controller) return;
     next.syncedAt = Date.now();
-    let message = '同步完成。';
-    try {
-      await setSetting('catalog', next);
-      catalog = next;
-    } catch {
-      message = '無法把目錄保存到裝置，離線時看不到這次的結果。';
-      catalog ??= next;
-    }
+    // 目錄掃描成功後才更新筆記。
+    const records = await getNotes().catch(() => null);
+    const notes = createNoteSync({
+      apiBase: config.driveApiBase,
+      catalog: next,
+      records: records ?? [],
+      describe: noteError,
+      onProgress: (message) => { if (running === controller) show('sync-status', message); },
+      onRecords: recordsChanged,
+    });
     if (running !== controller) return;
-    show('sync-status', message);
+    if (!records || notes.total) next.notes = { complete: false, failed: 0 };
+    const saved = await saveCatalog(next);
+    if (running !== controller) return;
     renderLibrary();
+    if (!records) show('sync-status', '目錄已更新，但讀不到裝置上的筆記紀錄，筆記沒有更新。請關閉 App 重新開啟後再同步。');
+    else await updateNotes(controller, { notes, catalog: next, saved });
   } catch (error) {
     if (running !== controller) return; // 已改用其他資料夾
     if (error.status === 401) {
@@ -129,13 +165,66 @@ async function runScan() {
   }
 }
 
+/** 更新已下載的筆記。授權失效時暫停，重新授權後從這裡接續。 */
+async function updateNotes(controller, task) {
+  const { notes, saved } = task;
+  controller.signal.addEventListener('abort', () => notes.discard(), { once: true });
+  let result;
+  try {
+    result = await notes.run(token.value);
+  } catch (error) {
+    if (running !== controller) return;
+    if (!needsSignIn(error)) throw error;
+    token = null;
+    paused = task;
+    reauthButton.hidden = false;
+    show('sync-status', '授權已失效，同步暫停，筆記尚未全部更新。按「重新授權」後接續，已下載的檔案不必重抓。');
+    return;
+  }
+  if (running !== controller) return;
+  if (notes.total) {
+    task.catalog.notes = { complete: true, failed: result.failed.length };
+    await saveCatalog(task.catalog);
+    if (running !== controller) return;
+    navigator.storage?.persist?.().catch(() => {});
+  }
+  element('sync-failures').replaceChildren(...result.failed.map(({ name, message }) => {
+    const item = document.createElement('li');
+    item.textContent = `${name}：${message}`;
+    return item;
+  }));
+  const updated = result.updated ? `已更新 ${result.updated} 份筆記。` : '';
+  if (result.failed.length) {
+    show('sync-status', `目錄已更新，但有 ${result.failed.length} 份筆記更新失敗，仍可閱讀原本的版本。${updated}`);
+  } else if (saved) {
+    show('sync-status', `同步完成。${updated}`);
+  } else {
+    show('sync-status', `無法把目錄保存到裝置，離線時看不到這次的結果。${updated}`);
+  }
+  renderLibrary();
+}
+
+async function resumeNotes() {
+  const task = paused;
+  paused = null;
+  const controller = begin();
+  try {
+    await updateNotes(controller, task);
+  } catch (error) {
+    if (running === controller) show('sync-status', noteError(error));
+  } finally {
+    if (running === controller) running = null;
+    updateButtons();
+  }
+}
+
 const validToken = () => (token && Date.now() < token.expiresAt ? token.value : null);
 
 /** 必須由點擊事件直接呼叫，中途不得 await，否則 iOS 會擋下登入彈窗。 */
-function signIn(then) {
+function signIn(then, failed = () => {}) {
   show('auth-status', '');
   token = null;
-  afterSignIn.add(then);
+  afterSignIn.set(then, failed);
   auth.signIn();
 }
 
@@ -146,26 +235,30 @@ function requestSync() {
     show('sync-status', '目前離線，請連上網路後再同步。');
     return;
   }
-  if (validToken()) runScan();
-  else signIn(scanAfterSignIn);
+  if (validToken()) syncAfterSignIn();
+  else signIn(syncAfterSignIn);
 }
 
-function scanAfterSignIn() {
-  if (!running) runScan();
+function syncAfterSignIn() {
+  if (running) return;
+  if (paused) resumeNotes();
+  else runScan();
 }
 
 function onToken(value, expiresIn) {
   // 提早一分鐘視為過期，避免掃描途中失效。
   token = { value, expiresAt: Date.now() + (expiresIn - 60) * 1000 };
   show('auth-status', '');
-  const tasks = [...afterSignIn];
+  const tasks = [...afterSignIn.keys()];
   afterSignIn.clear();
   for (const task of tasks) task(value);
 }
 
 function onSignInError(message) {
+  const failures = [...afterSignIn.values()];
   afterSignIn.clear();
   show('auth-status', message);
+  for (const failed of failures) failed(message);
 }
 
 async function startAuth() {
@@ -196,6 +289,9 @@ saveButton.addEventListener('click', () => {
   setSetting('folderId', id).catch(() => {}); // 只是記不住設定，不影響同步
   running?.abort();
   running = null;
+  paused?.notes.discard();
+  paused = null;
+  element('sync-failures').replaceChildren();
   reauthButton.hidden = true;
   show('sync-status', '');
   updateButtons();

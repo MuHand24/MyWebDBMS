@@ -6,7 +6,7 @@ const container = navigator.serviceWorker;
 const banner = document.getElementById('update');
 
 /** 問 Service Worker 的版本；舊版（逐檔網路優先）不會回答。 */
-function versionOf(worker) {
+function versionOf(worker, question = 'version') {
   return new Promise((resolve) => {
     const channel = new MessageChannel();
     const timer = setTimeout(() => resolve(null), 3000);
@@ -14,13 +14,13 @@ function versionOf(worker) {
       clearTimeout(timer);
       resolve(event.data);
     };
-    worker.postMessage('version', [channel.port2]);
+    worker.postMessage(question, [channel.port2]);
   });
 }
 
 /** 開啟筆記前呼叫：等到目前版本的 Service Worker 控制頁面。首次載入與強制重新整理也適用。 */
 export async function ensureControlled() {
-  if (container.controller && await versionOf(container.controller)) return;
+  if (container.controller && await versionOf(container.controller, 'pins')) return;
   container.register('sw.js', OPTIONS).catch(() => {});
   const deadline = Date.now() + CONTROL_TIMEOUT_MS;
   while (Date.now() < deadline) {
@@ -31,7 +31,7 @@ export async function ensureControlled() {
       container.addEventListener('controllerchange', resolve, { once: true });
       setTimeout(resolve, 200);
     });
-    if (container.controller && await versionOf(container.controller)) return;
+    if (container.controller && await versionOf(container.controller, 'pins')) return;
   }
   throw new Error('離線閱讀功能尚未就緒。請連上網路，關閉 App 後重新開啟。');
 }
