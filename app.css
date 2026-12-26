@@ -13,6 +13,8 @@
   --accent-fg: #ffffff;
   --link: #1a5fd0;
   --doc: #3d6fd6;
+  --mark: #ffe58a;
+  --mark-fg: #1d1f23;
   --shadow: 0 1px 3px rgb(0 0 0 / 0.14);
   --float: 0 4px 14px rgb(0 0 0 / 0.25);
   --nav-height: calc(4.5rem + var(--safe-bottom));
@@ -38,6 +40,8 @@
     --accent-fg: #ffffff;
     --link: #9ab8f5;
     --doc: #9ab8f5;
+    --mark: #6b5300;
+    --mark-fg: #fff3c4;
     --shadow: none;
     --float: 0 4px 14px rgb(0 0 0 / 0.5);
   }
@@ -366,6 +370,20 @@ body.reading #home { display: none; }
 #entries.as-list .badge.silent { padding: 0.1rem 0.45rem; }
 #entries.as-list .more { top: calc(50% - 22px); }
 #entries.as-list .category { min-height: 3.5rem; }
+
+/* ---------- 搜尋結果 ---------- */
+#results h2 { padding: 0.75rem 0.5rem 0; }
+#results-summary, #content-summary { margin: 0.25rem 0.5rem 0.6rem; font-size: 0.875rem; color: var(--muted); }
+#content-entries { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr)); align-items: start; gap: 0.625rem; }
+@media (min-width: 744px) { #content-entries { gap: 0.875rem; } }
+.hit-group { padding: 0.25rem 0; }
+.hit-note { display: flex; align-items: center; margin: 0; padding: 0.6rem 0.9rem 0.2rem; font-size: 0.75rem; font-weight: 500; color: var(--muted); }
+.hit-group li + li { border-top: 1px solid var(--surface); }
+.hit { flex-direction: column; align-items: stretch; gap: 0.15rem; height: auto; min-height: 44px; padding: 0.45rem 0.9rem 0.55rem; border-radius: 12px; }
+.hit-page { font-size: 0.9375rem; font-weight: 700; line-height: 1.35; }
+.hit-snippet { font-size: 0.8125rem; color: var(--muted); }
+.hit-more { margin: 0; padding: 0.4rem 0.9rem; border-top: 1px solid var(--surface); font-size: 0.75rem; color: var(--muted); }
+mark { border-radius: 3px; background: var(--mark); color: var(--mark-fg); }
 
 /* ---------- 設定與下載畫面 ---------- */
 #setup, #download, #signout-status, #signout-link, #storage-status, #gis-status, #auth-status { max-width: 40rem; margin-inline: auto; }

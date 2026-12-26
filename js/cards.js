@@ -68,6 +68,45 @@ export function noteCard({ id, label, state, record, kept, where, moreLabel = la
   return card('note-card', open, moreButton(id, moreLabel, onMore));
 }
 
+/** [[文字, 是否標示], ...] -> 文字節點與 <mark>。 */
+const marked = (pieces) => pieces.map(([text, mark]) => {
+  if (!mark) return text;
+  const node = document.createElement('mark');
+  node.textContent = text;
+  return node;
+});
+
+/** 一份筆記的內容結果，每個符合的頁面一列。 */
+export function hitCard({ id, label, pages, more, last, onOpen }) {
+  const name = document.createElement('h3');
+  name.className = 'hit-note';
+  name.textContent = label;
+  const rows = document.createElement('ul');
+  rows.append(...pages.map(({ path, title, snippet }) => {
+    const open = button('entry hit', span('hit-page', ...marked(title)), span('hit-snippet', ...marked(snippet)));
+    const key = `${id}/${path}`;
+    open.dataset.id = id;
+    open.dataset.key = key;
+    if (key === last) open.dataset.last = '';
+    open.addEventListener('click', () => {
+      for (const other of document.querySelectorAll('.hit[data-last]')) delete other.dataset.last;
+      open.dataset.last = '';
+      onOpen(path, key);
+    });
+    const row = document.createElement('li');
+    row.append(open);
+    return row;
+  }));
+  const extra = [];
+  if (more) {
+    const node = document.createElement('p');
+    node.className = 'hit-more';
+    node.textContent = `另有 ${more} 頁也符合`;
+    extra.push(node);
+  }
+  return card('hit-group', name, rows, ...extra);
+}
+
 export function categoryCard({ id, label, count, tone, kept, onOpen, onMore }) {
   const text = span('category-text', span('name', label), span('count', `${count} 份筆記`));
   if (kept) text.append(badge('kept', 'pin', '保留'));

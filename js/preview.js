@@ -1,16 +1,13 @@
-// 筆記卡片的預覽：開頭的純文字與底色。
-// 筆記與主程式同源，所以只用 DOMParser 解析（不執行程式、不載入資源），取出的文字一律以 textContent 顯示。
+// 筆記卡片的預覽：開頭的純文字與底色。純文字的取法見 text.js。
 import { noteUrl } from './library.js';
 import { deleteSetting, getSetting, updateSetting } from './store.js';
+import { BLOCKS, contentWalker, parseDocument } from './text.js';
 
 const PREFIX = 'preview:';
 const PARSE_LIMIT = 1024 * 1024; // 只解析檔案開頭這麼多位元組
 const LINES = 6;
 const LINE_LENGTH = 80;
 const NODE_LIMIT = 5000;
-const SKIP = new Set(['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT', 'IFRAME', 'OBJECT', 'SVG', 'MATH']);
-const BLOCKS = 'address, article, aside, blockquote, body, caption, dd, details, div, dl, dt, figcaption, figure, footer, '
-  + 'h1, h2, h3, h4, h5, h6, header, li, main, nav, ol, p, pre, section, summary, table, td, th, tr, ul';
 const RGB = /^rgb\((\d{1,3}), (\d{1,3}), (\d{1,3})\)$/;
 
 // id -> { version, title?, lines?, color? }。version 是筆記的快取名稱，更新後就不再相符。
@@ -43,15 +40,10 @@ function textColor(background) {
 
 /** 取出開頭的文字：第一個標題另外當作預覽標題。 */
 function excerpt(source) {
-  const { body } = new DOMParser().parseFromString(source, 'text/html');
+  const { body } = parseDocument(source);
   const blocks = [];
   let current = null;
-  const walker = document.createTreeWalker(body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
-    acceptNode: (node) => (node.nodeType === Node.ELEMENT_NODE
-      && (SKIP.has(node.nodeName.toUpperCase()) || node.hidden)
-      ? NodeFilter.FILTER_REJECT
-      : NodeFilter.FILTER_ACCEPT),
-  });
+  const walker = contentWalker(body, true);
   let broken = false;
   for (let count = 0; count < NODE_LIMIT && walker.nextNode(); count += 1) {
     const node = walker.currentNode;

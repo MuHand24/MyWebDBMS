@@ -50,7 +50,6 @@ test('search covers every category and this device, ignoring case and width, off
   await expect(resultNames(page)).toHaveText(['ＡＰＩ　設計']);
   await search(page).fill('react html'); // 副檔名與分類名稱不算
   await expect(summary(page)).toContainText('找不到名稱符合的筆記');
-  await expect(summary(page)).toContainText('不包含內文');
   await expect(results(page)).toHaveCount(0);
 
   // 中文輸入法組字期間不篩選、不改寫輸入框。

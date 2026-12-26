@@ -56,7 +56,7 @@ function row(record, { where }) {
 async function usage(total) {
   try {
     const { usage: used } = await navigator.storage.estimate();
-    if (Number.isFinite(used)) return `估計總用量：${size(used)}（瀏覽器的估計值，包含主程式與目錄）`;
+    if (Number.isFinite(used)) return `估計總用量：${size(used)}（瀏覽器的估計值，包含主程式、目錄與搜尋索引）`;
   } catch { /* 改用加總 */ }
   return `估計總用量：${size(total)}（瀏覽器無法提供估計，這是各筆記大小的加總）`;
 }

@@ -1,14 +1,18 @@
 // 清單畫面：首頁、離線、檔案三個分頁與搜尋結果，都由本機目錄與紀錄畫出。
-import { categoryCard, noteCard } from './cards.js';
+import { categoryCard, hitCard, noteCard } from './cards.js';
+import { findContent } from './content-search.js';
 import { icon } from './icons.js';
 import { setKeepState } from './note-menu.js';
 import { resetPreviews } from './preview.js';
 import { recentIds } from './recent.js';
+import { indexed, indexRevision, unreadable } from './search-index.js';
 import { noteEntries } from './sync.js';
+import { fold, searchTerms } from './text.js';
 
 const element = (id) => document.getElementById(id);
 const collator = new Intl.Collator('zh-Hant', { numeric: true });
 const LISTS = ['entries', 'recent-entries', 'result-entries', 'kept-entries', 'device-entries'];
+const PROGRESS_DELAY_MS = 150; // 索引有進展時，合併一小段時間再重畫
 const TONES = 4;
 const SORT_KEY = 'mywebdbms-sort';
 const VIEW_KEY = 'mywebdbms-view';
@@ -31,8 +35,6 @@ let asList = read(VIEW_KEY) === 'list';
 
 export const displayName = ({ name, type }) => (type === 'file-note' ? name.replace(/(?<=.)\.html?$/i, '') : name);
 const byName = (a, b) => collator.compare(a.label, b.label);
-/** 搜尋比對：全形半形與大小寫視為相同。 */
-const fold = (text) => text.normalize('NFKC').toLowerCase();
 
 /** 目錄裡每個分類與筆記的上層分類，由根資料夾起：ID -> [{ id, name }]。 */
 export function entryChains(catalog) {
@@ -117,7 +119,10 @@ function note(context, entry, { rootId = catalog?.rootId, state, path: where, mo
     kept: Boolean(chain) && (actions.keeps().has(entry.id) || markedName(chain) !== null),
     where,
     moreLabel: label + moreSuffix,
-    onOpen: () => actions.onOpen(entry, label, rootId),
+    onOpen: () => {
+      lastHit = '';
+      actions.onOpen(entry, label, rootId);
+    },
     onMore: () => actions.onMore(menuInfo(entry.id, label, context.chains, context.entries)),
   });
 }
@@ -262,12 +267,14 @@ function renderRecent(context) {
   element('recent-all').textContent = all ? '收合' : `顯示全部（${rows.length}）`;
 }
 
-/** 搜尋所有分類與只存在這台裝置的筆記名稱；每個詞都要符合。 */
+/** 名稱搜尋所有分類與只存在這台裝置的筆記，內容搜尋已下載的筆記；每個詞都要符合。 */
 function renderResults(context) {
-  const terms = tab === 'offline' ? [] : fold(query).split(/\s+/).filter(Boolean);
-  element('results').hidden = !terms.length || tab === 'settings';
-  if (!terms.length) {
+  const terms = searchTerms(query);
+  const names = tab === 'offline' ? [] : terms;
+  element('results').hidden = !names.length || tab === 'settings';
+  if (!names.length) {
     element('result-entries').replaceChildren();
+    clearContent();
     return;
   }
   const found = [
@@ -288,7 +295,86 @@ function renderResults(context) {
   )));
   element('results-summary').textContent = found.length
     ? `找到 ${found.length} 份筆記。`
-    : '找不到名稱符合的筆記。搜尋只比對筆記名稱，不包含內文。';
+    : '找不到名稱符合的筆記。';
+  renderContent(context, terms);
+}
+
+let contentKey = ''; // 畫面上（或正在找）的內容結果
+let contentTurn = 0; // 新的搜尋讓舊的作廢
+let lastHit = ''; // 最後開啟的內容結果，返回時焦點回到它
+
+function clearContent() {
+  contentKey = '';
+  contentTurn += 1;
+  element('content-entries').replaceChildren();
+  element('content-entries').removeAttribute('aria-busy');
+  element('content-summary').textContent = '';
+}
+
+/** 已下載的筆記，目錄裡有的用目錄的名稱。 */
+function searchable(context) {
+  return [...actions.records().values()].map((record) => {
+    const listed = context.entries.get(record.id);
+    const inCatalog = listed?.type === record.type;
+    const entry = inCatalog ? listed : record;
+    return { record, entry, label: displayName(entry), rootId: inCatalog ? catalog.rootId : record.rootId };
+  }).sort(byName);
+}
+
+function contentSummary(notes, context, total) {
+  const missing = [...context.entries.keys()].filter((id) => !actions.records().has(id)).length;
+  const failed = notes.filter(({ record }) => unreadable(record)).length;
+  const pending = notes.filter(({ record }) => !indexed(record) && !unreadable(record)).length;
+  const cut = notes.filter(({ record }) => indexed(record)?.truncated).length;
+  return [
+    total ? `在 ${total} 份筆記的內容找到。` : '已下載筆記的內容中找不到。',
+    total > 50 ? '只列出前 50 份，請輸入更多字縮小範圍。' : '',
+    pending ? `還有 ${pending} 份準備中，好了會自動補上。` : '',
+    missing ? `另有 ${missing} 份尚未下載，沒有搜尋。` : '',
+    cut ? `有 ${cut} 份筆記內容太長，只搜尋前面的部分。` : '',
+    failed ? `有 ${failed} 份筆記讀不到內容，沒有搜尋。` : '',
+  ].join('');
+}
+
+/** 內容結果非同步產生；搜尋與資料都沒變時保留畫面上的結果。 */
+async function renderContent(context, terms) {
+  const notes = searchable(context);
+  const key = JSON.stringify([terms, indexRevision(), context.entries.size,
+    notes.map(({ record, label, rootId }) => [record.id, record.cacheName, label, rootId])]);
+  if (key === contentKey) return;
+  contentKey = key;
+  contentTurn += 1;
+  const turn = contentTurn;
+  const list = element('content-entries');
+  list.setAttribute('aria-busy', 'true');
+  const result = await findContent(notes, terms, () => turn !== contentTurn);
+  if (!result || turn !== contentTurn) return;
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  list.replaceChildren(...result.found.map(({ record, entry, label, rootId, pages, more }) => hitCard({
+    id: record.id,
+    label,
+    pages,
+    more,
+    last: lastHit,
+    onOpen: (path, hit) => {
+      lastHit = hit;
+      actions.onOpen(entry, label, rootId, { path, terms });
+    },
+  })));
+  if (focused) list.querySelector(`[data-key="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+  element('content-summary').textContent = contentSummary(notes, context, result.total);
+  list.removeAttribute('aria-busy');
+}
+
+let progress = null;
+
+/** 索引有進展：只更新內容結果。 */
+export function refreshContent() {
+  progress ??= setTimeout(() => {
+    progress = null;
+    const terms = searchTerms(query);
+    if (terms.length && !element('results').hidden) renderContent(context(), terms);
+  }, PROGRESS_DELAY_MS);
 }
 
 function renderTools() {

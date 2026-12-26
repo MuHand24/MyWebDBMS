@@ -1,7 +1,7 @@
 // 介面：串接設定、授權、同步與瀏覽。
 import { loadAuth } from './auth.js';
 import {
-  clearSearch, currentTab, initBrowse, noteMenuInfo, refreshBrowse, showCatalog, showTab,
+  clearSearch, currentTab, initBrowse, noteMenuInfo, refreshBrowse, refreshContent, showCatalog, showTab,
 } from './browse.js';
 import { RootError, scanCatalog } from './catalog.js';
 import { config } from './config.js';
@@ -18,6 +18,7 @@ import { removeAllData } from './library.js';
 import { resumePreviews, suspendPreviews } from './preview.js';
 import { closeReader, leaveReader, readingNote, showUpdate } from './reader.js';
 import { clearRecent } from './recent.js';
+import { resumeIndex, setupIndex, suspendIndex, updateIndex } from './search-index.js';
 import { lossSummary, renderSpace, setupSpace } from './space.js';
 import {
   clearStorage, getNotes, getSetting, onStorageBlocked, openStorage, setSetting, writesSettled,
@@ -600,7 +601,10 @@ async function signOut() {
   button.disabled = true;
   showSignOut('正在登出…');
   const revoking = revoke(dropToken());
-  if (clear) suspendPreviews();
+  if (clear) {
+    suspendPreviews();
+    suspendIndex();
+  }
   try {
     const [, replies] = await Promise.all([stopWork(), askOtherTabs({ type: 'signout', clear })]);
     let cleared = '';
@@ -621,6 +625,7 @@ async function signOut() {
     showSignOut(`已登出，這台裝置上的授權已丟棄。${cleared}${REVOKE_MESSAGES[result]}`, true);
   } finally {
     resumePreviews();
+    resumeIndex();
     button.disabled = false;
   }
 }
@@ -635,12 +640,14 @@ onTabRequest(async ({ type, clear }) => {
   await stopWork();
   if (clear) {
     suspendPreviews();
+    suspendIndex();
     closeReader();
     element('menu').close();
     element('confirm').close();
     await writesSettled(); // 回覆之後才會開始清除
     forgetEverything();
     resumePreviews();
+    resumeIndex();
   }
   showSignOut(clear ? '已在另一個分頁登出並清除本機資料。' : '已在另一個分頁登出。');
   // 回覆不能被撤銷拖住；逾時就不算成功。
@@ -720,8 +727,10 @@ new MutationObserver(() => {
   }
 }).observe(panel, { subtree: true, childList: true, characterData: true });
 element('update-later').addEventListener('click', () => element('update').classList.add('later'));
+setupIndex(records, refreshContent);
 setupDownloads({
   onChange: () => {
+    updateIndex();
     refreshBrowse();
     if (catalog) renderSyncedAt();
     renderFailures();

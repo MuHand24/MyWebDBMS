@@ -9,6 +9,7 @@ import {
 } from './reader.js';
 import { forgetPreview, rememberColor, setupPreviews } from './preview.js';
 import { addRecent, forgetRecent, loadRecent } from './recent.js';
+import { forgetText } from './search-index.js';
 import { deleteNote, deleteSetting, getNote, getNotes, removeNote, setSetting } from './store.js';
 import { needsSignIn } from './sync.js';
 import { ensureControlled } from './update.js';
@@ -119,14 +120,17 @@ export function leaveDownload() {
   onChange();
 }
 
-/** 必須由點擊事件直接呼叫：沒有 token 時要同步開啟登入。 */
-export function openEntry(entry, title, rootId) {
+/**
+ * 必須由點擊事件直接呼叫：沒有 token 時要同步開啟登入。
+ * at 是內容搜尋結果的 { path, terms }：開到那一頁的符合處。
+ */
+export function openEntry(entry, title, rootId, at) {
   opening += 1;
   cancelOpen();
   rememberList();
   show('note-message', '');
   if (records.has(entry.id)) {
-    openStored(entry.id, title);
+    openStored(entry.id, title, false, at);
     return;
   }
   showJob(jobFor(entry, title, { rootId }));
@@ -285,6 +289,7 @@ export async function removeLocal(id, { unkeep = true } = {}) {
     }
   }
   await removeNote(id);
+  await forgetText(id).catch(() => {}); // 紀錄刪掉後就寫不回來；沒刪成下次啟動再清
   records.delete(id);
   onChange();
   announce();
@@ -292,7 +297,7 @@ export async function removeLocal(id, { unkeep = true } = {}) {
 }
 
 /** reload：閱讀中換到新版，使用者已離開就不再開啟。 */
-async function openStored(id, title, reload = false) {
+async function openStored(id, title, reload = false, at = undefined) {
   const turn = opening;
   const stale = () => turn !== opening || (reload && readingNote()?.id !== id);
   let release = () => {};
@@ -307,6 +312,7 @@ async function openStored(id, title, reload = false) {
       if ((await getNote(id))?.cacheName === record.cacheName) {
         await deleteNote(id, record.cacheName).catch(() => {});
         await forgetPreview(id).catch(() => {});
+        await forgetText(id).catch(() => {});
         record = null;
         break;
       }
@@ -324,7 +330,7 @@ async function openStored(id, title, reload = false) {
     return;
   }
   if (stale()) release();
-  else if (await openNote({ id, title, cacheName: record.cacheName, release, warnings: record.warnings })) {
+  else if (await openNote({ id, title, cacheName: record.cacheName, release, warnings: record.warnings, at })) {
     // 打開成功才算最近開啟。
     await addRecent(id).then(() => {
       onChange();

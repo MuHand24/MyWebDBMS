@@ -58,7 +58,7 @@
     <section id="library" hidden>
       <div id="searchbar" role="search">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
-        <label class="sr-only" for="search">搜尋筆記名稱</label>
+        <label class="sr-only" for="search">搜尋筆記名稱與內容</label>
         <input id="search" type="search" placeholder="搜尋筆記" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
         <button id="search-clear" class="icon-button" type="button" aria-label="清除搜尋" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
@@ -74,8 +74,16 @@
       </section>
       <div id="list-start"></div>
       <div id="results" hidden>
-        <p id="results-summary" role="status"></p>
-        <ul id="result-entries" class="grid"></ul>
+        <section aria-labelledby="name-results-title">
+          <h2 id="name-results-title">名稱符合</h2>
+          <p id="results-summary" role="status"></p>
+          <ul id="result-entries" class="grid"></ul>
+        </section>
+        <section aria-labelledby="content-results-title">
+          <h2 id="content-results-title">內容符合</h2>
+          <p id="content-summary" role="status"></p>
+          <ul id="content-entries"></ul>
+        </section>
       </div>
       <div id="browser" hidden>
         <div id="files-bar">

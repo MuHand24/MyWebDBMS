@@ -62,8 +62,10 @@ function run(storeName, mode, action, timeout = TIMEOUT_MS) {
       }
       arm();
       try {
-        transaction = database.transaction(storeName, mode);
-        const request = action(transaction.objectStore(storeName));
+        // storeName 是陣列時，同一個交易涵蓋多個儲存區。
+        const names = [storeName].flat();
+        transaction = database.transaction(names, mode);
+        const request = action(...names.map((name) => transaction.objectStore(name)));
         transaction.oncomplete = () => { database.close(); settle(resolve, request?.result); };
         transaction.onabort = () => { database.close(); settle(reject, transaction.error); };
       } catch (error) {
@@ -102,10 +104,35 @@ export function updateSetting(key, change) {
     return { get result() { return written; } };
   });
 }
-/** 清空所有儲存區（登出並清除時）。 */
+/** 清空所有儲存區（登出並清除時）。先清紀錄，之後就寫不進任何筆記的索引文字。 */
 export async function clearStorage() {
-  for (const name of STORES) await run(name, 'readwrite', (store) => store.clear());
+  for (const name of [...STORES].reverse()) await run(name, 'readwrite', (store) => store.clear());
 }
+const TEXT_PREFIX = 'text:'; // 全文搜尋索引
+export const getNoteText = (id) => getSetting(TEXT_PREFIX + id);
+export const deleteNoteText = (id) => deleteSetting(TEXT_PREFIX + id);
+/** 紀錄仍指向同一版時才寫入；刪除中或已換版的筆記不會留下索引。 */
+export const setNoteText = (id, value) => run(['notes', 'settings'], 'readwrite', (notes, settings) => {
+  const request = notes.get(id);
+  request.onsuccess = () => {
+    if (request.result?.cacheName === value.version) settings.put(value, TEXT_PREFIX + id);
+  };
+  return request;
+}, RECORD_TIMEOUT_MS);
+/** 刪除沒有對應紀錄的索引（例如舊版的分頁刪掉了筆記）。 */
+export const pruneNoteTexts = () => run(['notes', 'settings'], 'readwrite', (notes, settings) => {
+  const ids = notes.getAllKeys();
+  ids.onsuccess = () => {
+    const kept = new Set(ids.result);
+    const texts = settings.getAllKeys(IDBKeyRange.bound(TEXT_PREFIX, `${TEXT_PREFIX}\uffff`));
+    texts.onsuccess = () => {
+      for (const key of texts.result) {
+        if (!kept.has(key.slice(TEXT_PREFIX.length))) settings.delete(key);
+      }
+    };
+  };
+  return ids;
+});
 export const getSettingKeys = (prefix) => run('settings', 'readonly',
   (store) => store.getAllKeys(IDBKeyRange.bound(prefix, `${prefix}\uffff`)));
 export const removeNote = (id) => run('notes', 'readwrite', (store) => store.delete(id));

@@ -3,6 +3,7 @@ import { canvasColor, padSides, paint } from './appearance.js';
 import { versionRoot, cleanUp } from './library.js';
 import { watchLinks } from './links.js';
 import { getSetting, setSetting } from './store.js';
+import { collectText, foldText, matches } from './text.js';
 import {
   findScroller, followScroll, insets, isCollapsed, isMainScroller, layoutBar, resetBar, revealTarget, scrollOf, showBar,
   toggleBar,
@@ -18,6 +19,7 @@ const USER_INPUT = ['touchstart', 'pointerdown', 'wheel', 'keydown'];
 const TAP_MOVE = 10;
 const TAP_MS = 500;
 const TAP_ZONE = 80; // 工具列（或瀏海）下方這段高度內的輕點會切換工具列
+const MATCH_TRIES = 50; // 搜尋符合處沒有顯示出來時，最多再試幾個
 // 這些元素的輕點屬於筆記自己。
 const INTERACTIVE = 'a, area, button, input, textarea, select, option, label, summary, video, audio, iframe, '
   + '[onclick], [role="button"], [role="link"], [tabindex], [contenteditable]';
@@ -85,11 +87,19 @@ export function rememberList() {
 }
 
 export function restoreList() {
+  // 閱讀中右下角沒有按鈕與訊息，底部留白還是 0；先補上，否則接近底部時捲不回原位。
+  document.documentElement.style.setProperty('--dock', `${element('dock').offsetHeight}px`);
   scroller().scrollTop = listY > listStart ? listY + startOfList() - listStart : listY;
 }
 
 /** 回到清單時把焦點放在剛才開啟的那一份。 */
 export function focusEntry(id) {
+  // 從內容結果開啟的回到那一列。
+  const hit = element('content-entries').querySelector(`.hit[data-last][data-id="${CSS.escape(id)}"]`);
+  if (hit?.getClientRects().length) {
+    hit.focus({ preventScroll: true });
+    return;
+  }
   // 「繼續閱讀」也可能列著同一份，優先回到搜尋結果或分類裡的那一張。
   const entry = ['result-entries', 'entries', 'kept-entries', 'device-entries', 'recent-entries']
     .flatMap((list) => [...element(list).querySelectorAll('.entry.note')])
@@ -123,11 +133,21 @@ async function savedPosition(id, root) {
   }
 }
 
-export async function openNote({ id, title, cacheName, release, warnings = [] }) {
+/** at 是搜尋結果指定的 { path, terms }，優先於上次閱讀的位置。 */
+export async function openNote({ id, title, cacheName, release, warnings = [], at }) {
   generation += 1;
   const turn = generation;
   const url = versionRoot(id, cacheName);
-  const saved = await savedPosition(id, url);
+  let saved = null;
+  let goal = null;
+  if (at) {
+    const path = at.path === 'index.html' ? '' : at.path.split('/').map(encodeURIComponent).join('/');
+    goal = { url: new URL(url + path).href, find: at.terms };
+  } else {
+    saved = await savedPosition(id, url);
+    // 停在頁首且沒有錨點時，本來就在正確位置。
+    if (saved && (saved.x || saved.y || saved.target || saved.url.includes('#'))) goal = saved;
+  }
   if (turn !== generation) {
     release();
     return false;
@@ -148,7 +168,7 @@ export async function openNote({ id, title, cacheName, release, warnings = [] })
 
   const frame = document.createElement('iframe');
   frame.title = title;
-  frame.src = saved?.url ?? url;
+  frame.src = goal?.url ?? saved?.url ?? url;
   heading.textContent = title;
   content.replaceChildren(frame);
   document.body.classList.add('reading');
@@ -162,10 +182,7 @@ export async function openNote({ id, title, cacheName, release, warnings = [] })
     page: null, // 框架目前的文件
     lastUrl: url,
     escaping: false,
-    // 停在頁首且沒有錨點時，本來就在正確位置。
-    restore: saved && (saved.x || saved.y || saved.target || saved.url.includes('#'))
-      ? { ...saved, started: performance.now(), since: null }
-      : null,
+    restore: goal && { ...goal, started: performance.now(), since: null },
     checked: 0,
     timer: null,
     request: 0,
@@ -415,6 +432,10 @@ function restore() {
     view.restore = null;
     return;
   }
+  if (goal.find) {
+    seek(page, goal, now);
+    return;
+  }
   const target = follow(page.doc, goal.target);
   if (!target) return;
   if (Math.abs(target.scrollTop - goal.y) > 1 || Math.abs(target.scrollLeft - goal.x) > 1) {
@@ -425,6 +446,93 @@ function restore() {
   const reached = Math.abs(target.scrollTop - goal.y) <= 1 && page.doc.readyState === 'complete';
   goal.since = reached ? goal.since ?? now : null;
   if (goal.since !== null && now - goal.since > SETTLED_MS) view.restore = null;
+}
+
+/** 筆記裡第一個看得到的符合處。只讀取文字節點，不改動筆記的內容。 */
+function findMatch(doc, terms) {
+  const { text, segments } = collectText(doc.body);
+  const index = foldText(text);
+  /** text 裡的位置 -> [文字節點, 節點內位置]。 */
+  const point = (position) => {
+    let low = 0;
+    let high = segments.length - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (segments[middle].start <= position) low = middle;
+      else high = middle - 1;
+    }
+    const { node, start } = segments[low];
+    return [node, Math.min(Math.max(position - start, 0), node.length)];
+  };
+  let tries = 0;
+  for (const found of matches(index.folded, terms)) {
+    const [start, end] = index.range(...found);
+    const range = doc.createRange();
+    range.setStart(...point(start));
+    range.setEnd(...point(end));
+    if (range.getClientRects().length) return range;
+    tries += 1;
+    if (tries >= MATCH_TRIES) break;
+  }
+  return null;
+}
+
+/**
+ * 把 range 捲到畫面上方三分之一處，連同它外層的捲動容器。
+ * 不用 scrollIntoView，它會連外面的主程式一起捲。回傳主要的捲動容器與是否有移動。
+ */
+function scrollToRange(doc, range) {
+  const win = doc.defaultView;
+  const root = doc.scrollingElement;
+  const top = Math.max(win.innerHeight / 3, element('reader-bar').offsetHeight + insets().top + 16);
+  let main = root;
+  let moved = false;
+  const boxes = [];
+  for (let node = range.startContainer.parentElement; node && node !== root; node = node.parentElement) {
+    const style = win.getComputedStyle(node);
+    const scrolls = (overflow, size, client) => /auto|scroll/.test(overflow) && size > client + 1;
+    if (node !== doc.body && (scrolls(style.overflowY, node.scrollHeight, node.clientHeight)
+      || scrolls(style.overflowX, node.scrollWidth, node.clientWidth))) boxes.push(node);
+  }
+  for (const box of [...boxes, root]) {
+    const rect = range.getClientRects()[0];
+    if (!rect) break;
+    const whole = box === root;
+    const frame = whole ? { top: 0, left: 0, width: win.innerWidth, height: win.innerHeight } : box.getBoundingClientRect();
+    const before = [box.scrollLeft, box.scrollTop];
+    const wanted = whole ? top : frame.top + Math.min(frame.height / 3, top);
+    const outside = rect.left < frame.left || rect.right > frame.left + frame.width;
+    box.scrollBy({
+      left: outside ? rect.left - frame.left - 16 : 0, top: rect.top - wanted, behavior: 'instant',
+    });
+    moved ||= Math.abs(box.scrollLeft - before[0]) > 1 || Math.abs(box.scrollTop - before[1]) > 1;
+    if (!whole && isMainScroller(box)) main = box;
+  }
+  return { main, moved };
+}
+
+/** 版面可能稍後才定下來，持續對準直到不再移動。一直找不到就停在頁首。 */
+function seek(page, goal, now) {
+  if (page.doc.readyState === 'loading' || !page.doc.body) return;
+  if (!goal.range?.startContainer.isConnected || !goal.range.getClientRects().length) {
+    // 找不到時隔一段時間再找，不必每個畫面走訪整份文件。
+    if (now - (goal.searched ?? -Infinity) >= CHECK_MS) {
+      goal.searched = now;
+      goal.range = findMatch(page.doc, goal.find);
+    }
+  }
+  let settled = page.doc.readyState === 'complete';
+  if (goal.range?.startContainer.isConnected) {
+    const { main, moved } = scrollToRange(page.doc, goal.range);
+    page.scroller = main;
+    followScroll(main, { programmatic: true });
+    settled &&= !moved;
+  }
+  goal.since = settled ? goal.since ?? now : null;
+  if (goal.since !== null && now - goal.since > SETTLED_MS) {
+    view.restore = null;
+    scheduleSave();
+  }
 }
 
 function scheduleSave() {
