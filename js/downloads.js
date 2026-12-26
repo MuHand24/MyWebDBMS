@@ -1,6 +1,7 @@
 // 開啟筆記：已下載的直接開啟；未下載的顯示等待畫面，下載完成後開啟。閱讀中可單獨更新該份筆記。
 import { config } from './config.js';
 import { createDownload, NoteError, revision } from './download.js';
+import { forgetFavorites, loadFavorites } from './favorite.js';
 import { forgetKeeps, loadKeeps, setKeep } from './keep.js';
 import { cleanUp, deletedKey, holdVersion, isStored } from './library.js';
 import {
@@ -48,13 +49,16 @@ export function setupDownloads(options) {
     onSync: syncNote,
     onReload: ({ id, title }) => openStored(id, title, true),
     onMore: options.onReaderMore,
+    onFavorite: options.onReaderFavorite,
     onColor: rememberColor,
   });
   setupPreviews((id, version) => records.get(id)?.cacheName === version);
 }
 
 async function refreshRecords() {
-  const [notes] = await Promise.all([getNotes(), loadKeeps().catch(() => {}), loadRecent().catch(() => {})]);
+  const [notes] = await Promise.all([
+    getNotes(), loadKeeps().catch(() => {}), loadFavorites().catch(() => {}), loadRecent().catch(() => {}),
+  ]);
   records.clear();
   for (const record of notes) records.set(record.id, record);
   // 別處（批次同步或另一個分頁）已經下載好的，丟掉這裡停著的下載。
@@ -109,6 +113,7 @@ export async function stopDownloads() {
 export function forgetRecords() {
   records.clear();
   forgetKeeps();
+  forgetFavorites();
   forgetRecent();
   onChange();
 }

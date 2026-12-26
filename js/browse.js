@@ -1,6 +1,7 @@
 // 清單畫面：首頁、離線、檔案三個分頁與搜尋結果，都由本機目錄與紀錄畫出。
 import { categoryCard, hitCard, noteCard } from './cards.js';
 import { findContent } from './content-search.js';
+import { favorites } from './favorite.js';
 import { icon } from './icons.js';
 import { setKeepState } from './note-menu.js';
 import { resetPreviews } from './preview.js';
@@ -11,7 +12,7 @@ import { fold, searchTerms } from './text.js';
 
 const element = (id) => document.getElementById(id);
 const collator = new Intl.Collator('zh-Hant', { numeric: true });
-const LISTS = ['entries', 'recent-entries', 'result-entries', 'kept-entries', 'device-entries'];
+const LISTS = ['entries', 'favorites-entries', 'recent-entries', 'result-entries', 'kept-entries', 'device-entries'];
 const PROGRESS_DELAY_MS = 150; // 索引有進展時，合併一小段時間再重畫
 const TONES = 4;
 const SORT_KEY = 'mywebdbms-sort';
@@ -99,6 +100,7 @@ function menuInfo(id, title, chains, entries) {
     where,
     by: inCatalog ? markedName(chains.get(id) ?? []) : null,
     downloaded: Boolean(record),
+    favorite: favorites().has(id),
   };
 }
 
@@ -117,10 +119,14 @@ function note(context, entry, { rootId = catalog?.rootId, state, path: where, mo
     state: state ?? actions.stateOf(entry.id),
     record,
     kept: Boolean(chain) && (actions.keeps().has(entry.id) || markedName(chain) !== null),
+    favorite: favorites().has(entry.id),
     where,
     moreLabel: label + moreSuffix,
-    onOpen: () => {
+    onOpen: (event) => {
       lastHit = '';
+      // 從收藏開啟的，返回時焦點回到收藏裡的卡片。
+      const list = element('favorites-entries');
+      list.dataset.last = list.contains(event.currentTarget) ? entry.id : '';
       actions.onOpen(entry, label, rootId);
     },
     onMore: () => actions.onMore(menuInfo(entry.id, label, context.chains, context.entries)),
@@ -138,7 +144,7 @@ function category(context, { id, name }, label = name) {
     tone: context.tones.get(top) ?? 0,
     kept: actions.keeps().has(id) || markedName(chain) !== null,
     onOpen: () => openCategory(id),
-    onMore: () => actions.onMore(menuInfo(id, label, context.chains, context.entries)),
+    onMore: () => actions.onMore({ ...menuInfo(id, label, context.chains, context.entries), category: true }),
   });
 }
 
@@ -248,23 +254,40 @@ function renderKept(context) {
   return count;
 }
 
-/** 目前名稱與狀態以目錄為準，只存在這台裝置的以紀錄為準。 */
+/** 目前名稱與狀態以目錄為準，只存在這台裝置的以紀錄為準。沒下載也不在目錄裡的無法開啟，回傳 null。 */
+function openable(context, id) {
+  const record = actions.records().get(id);
+  const listed = context.entries.get(id);
+  const inCatalog = listed && (!record || record.type === listed.type);
+  const entry = inCatalog ? listed : record;
+  if (!entry) return null;
+  return {
+    entry,
+    state: inCatalog ? actions.stateOf(id) : deviceState(record, catalog),
+    rootId: inCatalog ? catalog.rootId : record.rootId,
+  };
+}
+
+/** 首頁上方的捷徑區塊（繼續閱讀、收藏）：太多時收合。 */
+function renderShortcuts(context, { section, items, moreSuffix }) {
+  element(`${section}-entries`).replaceChildren(...items.map(({ entry, state, rootId }) => note(
+    context, entry, { state, rootId, moreSuffix },
+  )));
+  element(section).hidden = tab !== 'home' || Boolean(query) || items.length === 0;
+  const all = element(section).classList.contains('all');
+  element(`${section}-all`).textContent = all ? '收合' : `顯示全部（${items.length}）`;
+}
+
 function renderRecent(context) {
-  const rows = recentIds().flatMap((id) => {
-    const record = actions.records().get(id);
-    const listed = context.entries.get(id);
-    const inCatalog = listed && (!record || record.type === listed.type);
-    const entry = inCatalog ? listed : record;
-    if (!entry) return []; // 沒下載也不在目錄裡，無法開啟
-    const state = inCatalog ? actions.stateOf(id) : deviceState(record, catalog);
-    return [note(context, entry, {
-      state, rootId: inCatalog ? catalog.rootId : record.rootId, moreSuffix: '（繼續閱讀）',
-    })];
-  });
-  element('recent-entries').replaceChildren(...rows);
-  element('recent').hidden = tab !== 'home' || Boolean(query) || rows.length === 0;
-  const all = element('recent').classList.contains('all');
-  element('recent-all').textContent = all ? '收合' : `顯示全部（${rows.length}）`;
+  const items = recentIds().flatMap((id) => openable(context, id) ?? []);
+  renderShortcuts(context, { section: 'recent', items, moreSuffix: '（繼續閱讀）' });
+}
+
+function renderFavorites(context) {
+  const items = [...favorites()]
+    .flatMap((id) => openable(context, id) ?? [])
+    .sort((a, b) => collator.compare(displayName(a.entry), displayName(b.entry)));
+  renderShortcuts(context, { section: 'favorites', items, moreSuffix: '（收藏）' });
 }
 
 /** 名稱搜尋所有分類與只存在這台裝置的筆記，內容搜尋已下載的筆記；每個詞都要符合。 */
@@ -401,6 +424,7 @@ function render() {
   const count = renderKept(shared) + renderDevice(shared);
   element('offline-empty').hidden = count > 0;
   renderRecent(shared);
+  renderFavorites(shared);
   renderResults(shared);
   if (!key) return;
   [...element(key[0]).querySelectorAll('button')]
@@ -452,6 +476,16 @@ export function clearSearch() {
   search('');
 }
 
+/** 上方的區塊高度改變，但眼前的清單留在原處。 */
+export function refreshKeepingPlace() {
+  const scroller = document.scrollingElement;
+  const start = () => element('list-start').getBoundingClientRect().top;
+  const before = start();
+  const at = scroller.scrollTop;
+  render();
+  if (before < 0 && !element('library').hidden) scroller.scrollTop = at + start() + scroller.scrollTop - before - at;
+}
+
 /** 下載狀態或離線保留改變時重畫清單。 */
 export function refreshBrowse() {
   render();
@@ -491,8 +525,10 @@ element('view').addEventListener('click', () => {
   renderTools();
   render();
 });
-element('recent-all').addEventListener('click', () => {
-  const all = element('recent').classList.toggle('all');
-  element('recent-all').setAttribute('aria-expanded', String(all));
-  render();
-});
+for (const section of ['recent', 'favorites']) {
+  element(`${section}-all`).addEventListener('click', () => {
+    const all = element(section).classList.toggle('all');
+    element(`${section}-all`).setAttribute('aria-expanded', String(all));
+    render();
+  });
+}

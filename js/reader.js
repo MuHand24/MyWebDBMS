@@ -1,5 +1,6 @@
 // 閱讀器：在主程式的框架內顯示筆記，並記住每份筆記的閱讀位置。
 import { canvasColor, padSides, paint } from './appearance.js';
+import { favorites } from './favorite.js';
 import { versionRoot, cleanUp } from './library.js';
 import { watchLinks } from './links.js';
 import { getSetting, setSetting } from './store.js';
@@ -34,8 +35,8 @@ const notice = element('reader-notice');
 let view = null; // 開啟中的筆記
 let generation = 0; // 只開啟最後要求的那一份
 let listY = 0;
-let listStart = 0; // 清單起點在頁面上的位置；上方的「繼續閱讀」高度會改變
-let actions = { onSync: () => {}, onReload: () => {}, onMore: () => {}, onColor: () => {} };
+let listStarts = []; // [區塊, 起點在頁面上的位置]；上方的「繼續閱讀」等高度會改變
+let actions = { onSync: () => {}, onReload: () => {}, onMore: () => {}, onFavorite: () => {}, onColor: () => {} };
 
 export function setupReader(handlers) {
   actions = handlers;
@@ -45,6 +46,11 @@ export function setupReader(handlers) {
 export const readingNote = () => view && { id: view.id, title: view.title, cacheName: view.cacheName };
 
 const focusNote = () => view?.frame.focus({ preventScroll: true });
+
+/** 星號跟著目前的收藏。 */
+export function showFavorite() {
+  if (view) element('reader-favorite').setAttribute('aria-pressed', String(favorites().has(view.id)));
+}
 
 /** 閱讀器裡的更新訊息；action 是「重新授權」要做的事，full 代表裝置空間不足。 */
 export function showUpdate(message, action = null, full = false) {
@@ -77,19 +83,23 @@ export const positionKey = (id) => `position:${id}`;
 
 const scroller = () => document.scrollingElement;
 const listShown = () => home.getClientRects().length > 0;
-const startOfList = () => element('list-start').getBoundingClientRect().top + scroller().scrollTop;
+const startOf = (id) => element(id).getBoundingClientRect().top + scroller().scrollTop;
+// 上方區塊高度會改變的起點，由下往上。
+const ANCHORS = ['list-start', 'favorites'];
 
 /** 離開清單前記下捲動位置。清單不在畫面上時（閱讀中或下載畫面）量不到，保留先前記的。 */
 export function rememberList() {
   if (!listShown() || element('library').hidden) return;
   listY = scroller().scrollTop;
-  listStart = startOfList();
+  listStarts = ANCHORS.filter((id) => !element(id).hidden).map((id) => [id, startOf(id)]);
 }
 
 export function restoreList() {
   // 閱讀中右下角沒有按鈕與訊息，底部留白還是 0；先補上，否則接近底部時捲不回原位。
   document.documentElement.style.setProperty('--dock', `${element('dock').offsetHeight}px`);
-  scroller().scrollTop = listY > listStart ? listY + startOfList() - listStart : listY;
+  // 以捲過的最下面一個起點為準，眼前的內容留在原處。
+  const [id, start] = listStarts.find(([id, start]) => listY > start && !element(id).hidden) ?? [];
+  scroller().scrollTop = id ? listY + startOf(id) - start : listY;
 }
 
 /** 回到清單時把焦點放在剛才開啟的那一份。 */
@@ -101,7 +111,9 @@ export function focusEntry(id) {
     return;
   }
   // 「繼續閱讀」也可能列著同一份，優先回到搜尋結果或分類裡的那一張。
-  const entry = ['result-entries', 'entries', 'kept-entries', 'device-entries', 'recent-entries']
+  const lists = ['result-entries', 'entries', 'kept-entries', 'device-entries', 'favorites-entries', 'recent-entries'];
+  if (element('favorites-entries').dataset.last === id) lists.unshift('favorites-entries');
+  const entry = lists
     .flatMap((list) => [...element(list).querySelectorAll('.entry.note')])
     .find((node) => node.dataset.id === id && node.getClientRects().length);
   (entry ?? element('nav').querySelector('[aria-current]')).focus({ preventScroll: true });
@@ -189,6 +201,7 @@ export async function openNote({ id, title, cacheName, release, warnings = [], a
     interval: setInterval(check, CHECK_MS),
     woke: 0,
   };
+  showFavorite();
   frame.addEventListener('load', wake);
   wake();
   focusNote();
@@ -579,6 +592,7 @@ function rearrange() {
 window.addEventListener('resize', rearrange);
 matchMedia('(orientation: portrait)').addEventListener('change', showBar);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', rearrange);
+element('reader-favorite').addEventListener('click', () => { if (view) actions.onFavorite(readingNote()); });
 element('reader-sync').addEventListener('click', () => { if (view) actions.onSync(readingNote()); });
 element('reader-more').addEventListener('click', () => { if (view) actions.onMore(readingNote()); });
 element('reader-reauth').addEventListener('click', () => view?.reauthorize?.());

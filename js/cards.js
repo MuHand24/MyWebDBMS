@@ -29,7 +29,7 @@ const STATES = {
 };
 const PROMPTS = { 未下載: '點一下下載', 下載中: '下載中…', 已暫停: '下載已暫停，點一下繼續' };
 
-const badge = (className, name, text) => span(`badge ${className}`.trim(), icon(name), span('badge-text', text));
+const badge = (className, name, text, fill) => span(`badge ${className}`.trim(), icon(name, fill), span('badge-text', text));
 
 function thumb(state, record) {
   if (record) return previewElement(record);
@@ -54,7 +54,7 @@ function card(className, ...children) {
 }
 
 /** record 是已下載筆記的紀錄，決定有沒有預覽。moreLabel 用來分辨同一畫面上的同一份筆記。 */
-export function noteCard({ id, label, state, record, kept, where, moreLabel = label, onOpen, onMore }) {
+export function noteCard({ id, label, state, record, kept, favorite, where, moreLabel = label, onOpen, onMore }) {
   const open = button('entry note', span('card-head', icon('doc'), span('kind sr-only', '筆記'), span('name', label)));
   open.dataset.id = id;
   open.addEventListener('click', onOpen);
@@ -62,6 +62,7 @@ export function noteCard({ id, label, state, record, kept, where, moreLabel = la
   const [name, look] = STATES[state];
   open.append(span('media', thumb(state, record), span(
     'badges',
+    ...(favorite ? [badge('favorite quiet', 'star', '收藏', 'filled')] : []),
     ...(kept ? [badge('kept quiet', 'pin', '保留')] : []),
     badge(`state ${look}`, name, state),
   )));

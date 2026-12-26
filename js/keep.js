@@ -1,33 +1,7 @@
-// 離線保留：以 Drive ID 記在裝置上的標記。改名或搬移仍有效，涵蓋範圍依目前的目錄判斷。
-import { deleteSetting, getSettingKeys, setSetting } from './store.js';
+// 離線保留的標記；涵蓋範圍依目前的目錄判斷。
+import { createMarks } from './marks.js';
 
-// 每個標記一個鍵，兩個分頁同時標記不會互相蓋掉。
-const PREFIX = 'keep:';
-
-let marks = new Set();
-
-export const keeps = () => marks;
-
-export function forgetKeeps() {
-  marks = new Set();
-}
-
-export async function loadKeeps() {
-  marks = new Set((await getSettingKeys(PREFIX)).map((key) => key.slice(PREFIX.length)));
-}
-
-/** 存不進裝置時還原並丟出錯誤。畫面立即反映，不等寫入。 */
-export async function setKeep(id, on) {
-  const apply = (value) => (value ? marks.add(id) : marks.delete(id));
-  const before = marks.has(id);
-  apply(on);
-  try {
-    await (on ? setSetting(PREFIX + id, true) : deleteSetting(PREFIX + id));
-  } catch (error) {
-    apply(before);
-    throw error;
-  }
-}
+export const { all: keeps, forget: forgetKeeps, load: loadKeeps, set: setKeep } = createMarks('keep:');
 
 /** 目錄裡被標記涵蓋的筆記 ID：本身被標記，或任何一層上層分類被標記。 */
 export function coveredNotes(catalog, marked) {

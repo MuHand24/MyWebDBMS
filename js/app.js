@@ -1,12 +1,14 @@
 // 介面：串接設定、授權、同步與瀏覽。
 import { loadAuth } from './auth.js';
 import {
-  clearSearch, currentTab, initBrowse, noteMenuInfo, refreshBrowse, refreshContent, showCatalog, showTab,
+  clearSearch, currentTab, initBrowse, noteMenuInfo, refreshBrowse, refreshContent, refreshKeepingPlace, showCatalog,
+  showTab,
 } from './browse.js';
 import { RootError, scanCatalog } from './catalog.js';
 import { config } from './config.js';
 import { ask } from './confirm.js';
 import { revision } from './download.js';
+import { favorites, setFavorite } from './favorite.js';
 import { parseFolderInput } from './folder-input.js';
 import {
   announce, errorMessage as noteError, forgetRecords, leaveDownload, loadRecords, noteState, openEntry, records,
@@ -16,7 +18,7 @@ import { coveredNotes, keeps, loadKeeps, setKeep } from './keep.js';
 import { openMenu, setupNoteMenu } from './note-menu.js';
 import { removeAllData } from './library.js';
 import { resumePreviews, suspendPreviews } from './preview.js';
-import { closeReader, leaveReader, readingNote, showUpdate } from './reader.js';
+import { closeReader, leaveReader, readingNote, showFavorite, showUpdate } from './reader.js';
 import { clearRecent } from './recent.js';
 import { resumeIndex, setupIndex, suspendIndex, updateIndex } from './search-index.js';
 import { lossSummary, renderSpace, setupSpace } from './space.js';
@@ -536,6 +538,32 @@ async function toggleKeep(id, on, name) {
   keepNotice = missing ? element('note-message').textContent : '';
 }
 
+function renderFavorite() {
+  refreshKeepingPlace();
+  showFavorite();
+}
+
+/** 收藏只寫在裝置上：離線可用，不下載也不登入。 */
+async function toggleFavorite(id, on, name) {
+  const saving = setFavorite(id, on);
+  renderFavorite();
+  try {
+    await saving;
+  } catch {
+    renderFavorite();
+    const message = '無法把收藏保存到裝置，請關閉 App 重新開啟後再試。';
+    if (readingNote()) showUpdate(message);
+    else show('note-message', message);
+    return;
+  }
+  announce();
+  // 閱讀中看星號就知道。
+  if (readingNote()) return;
+  show('note-message', on
+    ? `已將「${name}」加入收藏，可從首頁快速開啟。收藏不會下載筆記；要離線閱讀請用「保留供離線使用」。`
+    : `已取消收藏「${name}」。離線保留與已下載的筆記不受影響。`);
+}
+
 /** 另一個分頁可能換了目錄。 */
 async function reloadCatalog() {
   const [savedId, saved] = await Promise.all([getSetting('folderId'), getSetting('catalog')]).catch(() => []);
@@ -592,7 +620,7 @@ async function signOut() {
     const { total, warning } = lossSummary();
     const { ok } = await ask({
       title: '登出並清除本機資料？',
-      text: `將清除這台裝置上的 ${total} 份筆記、目錄與所有設定。這不會影響 Google Drive。${warning}`,
+      text: `將清除這台裝置上的 ${total} 份筆記、目錄、收藏與所有設定。這不會影響 Google Drive。${warning}`,
       action: '登出並清除',
     });
     if (!ok) return;
@@ -732,12 +760,14 @@ setupDownloads({
   onChange: () => {
     updateIndex();
     refreshBrowse();
+    showFavorite();
     if (catalog) renderSyncedAt();
     renderFailures();
     renderSpace();
   },
   onRemote: reloadCatalog,
   onReaderMore: ({ id, title }) => openMenu({ ...noteMenuInfo(id, title), reading: true }),
+  onReaderFavorite: ({ id, title }) => toggleFavorite(id, !favorites().has(id), title),
   syncing: () => current?.notes.activeId(),
   session: {
     token: validToken,
@@ -748,6 +778,7 @@ setupDownloads({
   },
 });
 setupNoteMenu({
+  favorite: toggleFavorite,
   keep: async (id, on, name) => {
     await toggleKeep(id, on, name);
     // 閱讀中看不到清單側的訊息，在工具列下方再說一次。

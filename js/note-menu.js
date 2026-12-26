@@ -1,5 +1,6 @@
 // 卡片與閱讀器的「⋯」選單，以及刪除本機副本前的確認。
 import { ask } from './confirm.js';
+import { favorites } from './favorite.js';
 import { keeps } from './keep.js';
 
 const element = (id) => document.getElementById(id);
@@ -7,7 +8,7 @@ const menu = element('menu');
 
 let target = null; // { id, title, where, by, downloaded, reading }
 let opener = null; // 開啟選單的按鈕，清單重畫後用它找回焦點
-let actions = { redownload: () => {}, remove: () => {}, keep: () => {} };
+let actions = { redownload: () => {}, remove: () => {}, keep: () => {}, favorite: () => {} };
 
 export function setupNoteMenu(handlers) {
   actions = handlers;
@@ -32,6 +33,9 @@ export function openMenu(next) {
   const list = document.activeElement?.closest('[id$="entries"]');
   opener = list && { list: list.id, node: document.activeElement };
   element('menu-title').textContent = target.title;
+  // 分類不能收藏；閱讀中直接按工具列的星號。
+  element('menu-favorite').hidden = Boolean(target.category || target.reading);
+  element('menu-favorite').textContent = favorites().has(target.id) ? '取消收藏' : '加入收藏';
   // 只存在這台裝置的筆記不能標記保留。
   element('menu-keep').hidden = Boolean(target.where);
   if (!target.where) {
@@ -56,9 +60,17 @@ export function openMenu(next) {
 
 menu.addEventListener('close', () => {
   if (!opener || opener.node.isConnected || document.querySelector('dialog[open]')) return;
-  [...element(opener.list).querySelectorAll('button')]
-    .find((node) => node.className === opener.node.className && node.dataset.id === opener.node.dataset.id)
+  // 取消收藏後那張卡片就不在了，改到清單裡的同一份。
+  [opener.list, 'entries', 'result-entries']
+    .flatMap((list) => [...element(list).querySelectorAll('button')])
+    .find((node) => node.className === opener.node.className && node.dataset.id === opener.node.dataset.id
+      && node.getClientRects().length)
     ?.focus({ preventScroll: true });
+});
+element('menu-favorite').addEventListener('click', () => {
+  const { id, title } = target;
+  menu.close();
+  actions.favorite(id, !favorites().has(id), title);
 });
 element('menu-close').addEventListener('click', () => menu.close());
 element('menu-redownload').addEventListener('click', () => {

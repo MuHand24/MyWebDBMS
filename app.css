@@ -254,16 +254,17 @@ body.reading #home { display: none; }
 .keep[aria-pressed="true"] { background: var(--pill); color: var(--pill-fg); font-weight: 700; }
 #keep-current { margin: 0.25rem 0.25rem 0; }
 #sort { display: inline-flex; align-items: center; gap: 0.25rem; color: var(--fg); font-size: 1rem; font-weight: 700; }
-#recent:not(.all) li:nth-child(n + 3) { display: none; }
-#recent:not(:has(li:nth-child(3))) #recent-all { display: none; }
-#recent-all { display: block; margin: 0 auto; }
+/* 繼續閱讀與收藏：先只列兩張（寬螢幕四張）。 */
+.folding:not(.all) li:nth-child(n + 3) { display: none; }
+.folding:not(:has(li:nth-child(3))) .show-all { display: none; }
+.show-all { display: block; margin: 0 auto; }
 
 /* ---------- 卡片 ---------- */
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr)); gap: 0.625rem; }
 @media (min-width: 744px) {
   .grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 11.5rem), 1fr)); gap: 0.875rem; }
-  #recent:not(.all) li:nth-child(-n + 4) { display: list-item; }
-  #recent:not(:has(li:nth-child(5))) #recent-all { display: none; }
+  .folding:not(.all) li:nth-child(-n + 4) { display: list-item; }
+  .folding:not(:has(li:nth-child(5))) .show-all { display: none; }
 }
 #entries h2 { padding: 0.75rem 0.5rem 0.5rem; }
 #entries ul + h2 { padding-top: 1rem; }
@@ -336,6 +337,8 @@ body.reading #home { display: none; }
   line-height: 1.5;
 }
 .badge .icon { width: 0.8rem; height: 0.8rem; }
+/* 實心與空心分辨是否收藏，不只靠顏色。 */
+.icon.filled, #reader-favorite[aria-pressed="true"] .icon { fill: currentColor; }
 /* 保留與已下載在卡片上只以圖示表示；未下載由預覽區的「點一下下載」表示。文字仍供報讀。 */
 .badge.quiet { padding: 0.2rem 0.4rem; }
 .badge.quiet .badge-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -455,7 +458,7 @@ dialog h2 { margin: 0 0 0.75rem; font-size: 1.1rem; }
   * { transition: none !important; animation: none !important; }
 }
 .bar-row { display: flex; align-items: center; gap: 0.25rem; padding: 4px 6px; }
-#reader-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 700; padding: 0 0.25rem; }
+#reader-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 700; padding: 0 4px; }
 #reader-notice span, #reader-update span { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 0 0.5rem; font-size: 0.875rem; }
 #reader-notice button, #reader-update button { flex: none; font-size: 0.875rem; }
 #reader-update { flex-wrap: wrap; }
