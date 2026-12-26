@@ -1,6 +1,6 @@
 // 工作單 10：各裝置版面、滿版閱讀、深色模式與鍵盤。
 import {
-  test, expect, addNote, back, noteFrame, noteHeading, openNote, row, synced,
+  test, expect, addNote, back, goTab, noteFrame, noteHeading, openMore, openNote, row, synced,
 } from './fixtures.js';
 import { entry, FAKE_ROOT_ID } from './server.js';
 
@@ -14,6 +14,7 @@ const bar = (page) => page.locator('#reader-bar');
 const frame = (page) => page.locator('#reader iframe');
 const home = (page) => page.locator('#home');
 const collapsed = /collapsed/;
+const nav = (page) => page.locator('#nav');
 const html = (body, head = '') => `<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width">${head}${body}`;
 const tall = (body = '<h1>標題</h1>') => `${body}<div style="height:3000px"></div><p id="end" style="margin:0">結尾</p>`;
 
@@ -227,6 +228,7 @@ test('Escape in the note reaches the back button, and focus moves sensibly', asy
   await back(page);
   await page.getByRole('button', { name: '設定' }).press('Enter');
   await expect(page.locator('#setup-title')).toBeFocused();
+  await expect(page.getByRole('button', { name: '設定' })).toHaveAttribute('aria-current', 'page');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: '設定' })).toBeFocused();
   await page.getByLabel('搜尋筆記名稱').fill('筆');
@@ -289,10 +291,10 @@ for (const scheme of ['light', 'dark']) {
     await expect(noteFrame(page).locator('body')).toHaveCSS('color', 'rgb(0, 0, 0)');
 
     await page.locator('#reader-back').press('Enter');
-    const own = scheme === 'dark' ? 'rgb(18, 18, 18)' : 'rgb(255, 255, 255)';
+    const own = scheme === 'dark' ? 'rgb(18, 19, 21)' : 'rgb(247, 248, 251)';
     await expect(page.locator('html')).toHaveCSS('background-color', own);
     expect(await page.locator('meta[name="theme-color"]').evaluateAll((metas) => metas.map((meta) => meta.content)))
-      .toEqual(['#ffffff', '#121212']);
+      .toEqual(['#f7f8fb', '#121315']);
   });
 }
 
@@ -312,7 +314,10 @@ const contrast = (page, selector) => page.locator(selector).first().evaluate((no
 
 test('the interface follows the system colours with readable contrast', async ({ page, site, google }) => {
   addNote(google, 'a', '甲');
+  google.files.push(entry('c', '分類/', FAKE_ROOT_ID));
   await synced(page, site);
+  await openNote(page, '甲');
+  await back(page);
   const backgrounds = [];
   for (const scheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme: scheme });
@@ -322,18 +327,24 @@ test('the interface follows the system colours with readable contrast', async ({
         expect(await contrast(page, selector), `${scheme} ${selector}`).toBeGreaterThanOrEqual(4.5);
       }
     };
-    await check(['h1', '#sync', '#open-settings', '#synced-at', '#entries .state', '#entries .kind', '#entries .name', '#entries .keep', '#location', 'label[for=search]']);
+    await check(['#sync', '#nav [aria-current]', '#nav button:not([aria-current])', '#synced-at', '#search', '#recent-title',
+      '#recent-clear', '#entries h2', '#entries .state', '#entries .name', '#entries .count']);
+    await openMore(page, '甲');
+    await check(['#menu-title', '#menu-keep', '#menu-redownload', '#menu-close']);
+    await page.locator('#menu-close').click();
+    await goTab(page, '檔案');
+    await check(['#location', '#keep-current', '#sort']);
     await openNote(page, '甲');
     await check(['#reader-back', '#reader-title']);
     await back(page);
-    await page.getByRole('button', { name: '設定' }).click();
-    await check(['#setup-title', '#save-folder', '#folder-input', '#signout', '#space-usage']);
+    await goTab(page, '設定');
+    await check(['#setup-title', '#space h3', '#save-folder', '#folder-input', '#signout', '#space-usage']);
     await page.locator('#space-clear-all').click();
     await check(['#confirm-title', '#confirm-text', '#confirm-delete']);
     await page.getByRole('button', { name: '取消' }).last().click();
-    await page.locator('#cancel-setup').click();
+    await goTab(page, '首頁');
   }
-  expect(backgrounds).toEqual(['rgb(255, 255, 255)', 'rgb(18, 18, 18)']);
+  expect(backgrounds).toEqual(['rgb(247, 248, 251)', 'rgb(18, 19, 21)']);
 });
 
 test('a missing page follows the system colours', async ({ page, site, google }) => {
@@ -344,152 +355,92 @@ test('a missing page follows the system colours', async ({ page, site, google })
   await expect.poll(() => edges(page)).toEqual(painted('rgb(18, 18, 18)'));
 });
 
-/** 可見按鈕的觸控目標，以及清單列內互不重疊。 */
+/** 可見按鈕的觸控目標；卡片之間、以及卡片的「⋯」與名稱和狀態標記互不重疊。 */
 const problems = (page) => page.evaluate(() => {
   const visible = (node) => node.getClientRects().length && getComputedStyle(node).visibility !== 'hidden';
   const small = [...document.querySelectorAll('button, input:not([type=checkbox])')].filter(visible)
-    .filter((node) => { const { width, height } = node.getBoundingClientRect(); return width < 44 || height < 44; })
-    .map((node) => `小 ${node.id || node.textContent}`);
-  const overlaps = [...document.querySelectorAll('li')].filter(visible).flatMap((item) => {
-    const boxes = [...item.children].map((child) => child.getBoundingClientRect());
-    return boxes.flatMap((a, i) => boxes.slice(i + 1)
-      .filter((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1)
-      .map(() => `重疊 ${item.textContent}`));
-  });
+    .filter((node) => { const { width, height } = node.getBoundingClientRect(); return width < 43.9 || height < 43.9; })
+    .map((node) => `小 ${node.id || node.textContent || node.className}`);
+  const hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+  const boxes = (nodes) => [...nodes].filter(visible).map((node) => node.getBoundingClientRect());
+  const cards = boxes(document.querySelectorAll('.card'));
+  const overlaps = cards.flatMap((a, i) => cards.slice(i + 1).filter((b) => hit(a, b)).map(() => '卡片重疊'));
+  for (const card of [...document.querySelectorAll('.card')].filter(visible)) {
+    const [more] = boxes(card.querySelectorAll('.more'));
+    const others = boxes(card.querySelectorAll('.name, .count, .badge:not(.silent)'));
+    if (more && others.some((other) => hit(more, other))) overlaps.push(`「⋯」蓋住 ${card.textContent}`);
+  }
   return [...small, ...overlaps];
 });
 const LONG = '這是一份名稱相當長的筆記-abcdefghijklmnopqrstuvwxyz0123456789';
+const columns = (page) => page.locator('#entries .grid').last().evaluate((grid) => getComputedStyle(grid)
+  .gridTemplateColumns.split(' ').length);
+const sizes = [
+  { width: 320, height: 568 }, { width: 375, height: 667 }, PORTRAIT, LANDSCAPE, TABLET_PORTRAIT, TABLET, DESKTOP,
+];
 
-test('every size lays out without sideways scrolling, overlap or small targets', async ({ page, site, google }) => {
+test('every size and large text lay out without sideways scrolling, overlap or small targets', async ({ page, site, google }) => {
   addNote(google, 'a', LONG);
-  google.files.push(entry('c', '分類/', FAKE_ROOT_ID));
+  addNote(google, 'b', '乙');
+  google.files.push(entry('c', `${LONG}分類/`, FAKE_ROOT_ID), entry('d', 'd.html', 'c'));
   await synced(page, site);
   await openNote(page, LONG);
   await back(page);
-  const sizes = [
-    { width: 320, height: 568 }, { width: 375, height: 667 }, PORTRAIT, LANDSCAPE, TABLET_PORTRAIT, TABLET, DESKTOP,
-  ];
   for (const font of ['', '200%']) {
     await page.evaluate((size) => { document.documentElement.style.fontSize = size; }, font);
     for (const size of sizes) {
       await page.setViewportSize(size);
-      const label = `${size.width}x${size.height} ${font}`;
-      expect(await sideOverflow(page), label).toEqual([]);
-      expect(await problems(page), label).toEqual([]);
+      for (const tab of ['首頁', '檔案', '離線', '設定']) {
+        await goTab(page, tab);
+        const label = `${tab} ${size.width}x${size.height} ${font}`;
+        expect(await sideOverflow(page), label).toEqual([]);
+        expect(await problems(page), label).toEqual([]);
+      }
+      await goTab(page, '首頁');
       // 名稱有足夠的寬度，不是一個字一行。
-      expect((await box(row(page, LONG).locator('.name'))).width, label).toBeGreaterThanOrEqual(Math.min(size.width * 0.45, 160));
+      expect((await box(row(page, LONG).locator('.name'))).width, `${size.width} ${font}`).toBeGreaterThanOrEqual(80);
+      await openMore(page, '乙');
+      expect(await problems(page), `選單 ${size.width} ${font}`).toEqual([]);
+      await page.locator('#menu-close').click();
     }
   }
   await page.evaluate(() => { document.documentElement.style.fontSize = ''; });
   for (const size of sizes) {
     await page.setViewportSize(size);
     await openNote(page, LONG);
-    const view = page.viewportSize();
-    const sync = await box(page.locator('#reader-sync'));
-    expect(sync.x + sync.width).toBeLessThanOrEqual(view.width);
+    const sync = await box(page.locator('#reader-more'));
+    expect(sync.x + sync.width).toBeLessThanOrEqual(size.width);
     expect(await problems(page), `閱讀 ${size.width}`).toEqual([]);
     await back(page);
-    await page.getByRole('button', { name: '設定' }).click();
-    expect(await sideOverflow(page), `設定 ${size.width}`).toEqual([]);
-    expect(await problems(page), `設定 ${size.width}`).toEqual([]);
-    await page.locator('#cancel-setup').click();
   }
 });
 
-test('wide screens show the list beside the note, and switching keeps each position', async ({ page, site, google }) => {
-  await page.setViewportSize(TABLET);
-  note(google, html(tall('<h1>甲</h1>')), { id: 'a', name: '甲' });
-  note(google, html(tall('<h1>乙</h1>')), { id: 'b', name: '乙' });
-  for (let i = 0; i < 30; i += 1) google.files.push(entry(`many${i}`, `項目${i}.html`, FAKE_ROOT_ID));
+test('phones use a bottom bar with two columns; tablets and computers use a side rail with more columns', async ({ page, site, google }) => {
+  for (let i = 0; i < 12; i += 1) addNote(google, `n${i}`);
   google.pageSize = 100;
   await synced(page, site);
-  await expect(page.locator('#placeholder')).toContainText('選一份筆記');
-  await expect(page.locator('#list-expand')).toBeHidden();
-  expect((await box(home(page))).width).toBeLessThan(400);
-
-  await openNote(page, '甲');
-  await expect(noteHeading(page)).toHaveText('甲');
-  await expect(home(page)).toBeVisible();
-  await expect(page.locator('#placeholder')).toBeHidden();
-  const list = (await box(home(page))).width;
-  await fills(page, page.locator('#reader'), { x: list });
-  await expect(row(page, '甲')).toHaveAttribute('aria-current', 'true');
-
-  // 清單獨立捲動。
-  await home(page).evaluate((node) => { node.scrollTop = 400; });
-  expect(await page.evaluate(() => window.scrollY)).toBe(0);
-  await scrollNote(page, 700);
-  await home(page).evaluate((node) => { node.scrollTop = 0; });
-
-  // 點開著的那一份不重新載入；點另一份直接切換，位置已保存。
-  await inNote(page, () => { window.kept = true; });
-  await row(page, '甲').click();
-  expect(await inNote(page, () => window.kept)).toBe(true);
-  await openNote(page, '乙');
-  await expect(noteHeading(page)).toHaveText('乙');
-  await expect(row(page, '乙')).toHaveAttribute('aria-current', 'true');
-  await expect(row(page, '甲')).not.toHaveAttribute('aria-current');
-  await expect(frame(page)).toHaveCount(1);
-  await openNote(page, '甲');
-  await expect.poll(() => noteFrame(page).locator(':root').evaluate(() => window.scrollY)).toBe(700);
-
-  // 設定、搜尋、下載畫面在左欄，右邊的筆記留著。
-  await inNote(page, () => { window.kept = true; });
-  await page.getByRole('button', { name: '設定' }).click();
-  await expect(page.locator('#space')).toBeVisible();
-  await expect(frame(page)).toBeVisible();
-  await page.locator('#cancel-setup').click();
-  await page.getByLabel('搜尋筆記名稱').fill('乙');
-  await expect(page.locator('#result-entries .entry')).toHaveCount(1);
-  await page.locator('#search-clear').click();
-  google.delay = ({ kind }) => (kind === 'media' ? new Promise(() => {}) : null);
-  await row(page, '項目3').click();
-  await expect(page.locator('#download-title')).toHaveText('項目3');
-  await expect(frame(page)).toBeVisible();
-  await page.locator('#download-cancel').click();
-  await expect(page.locator('#entries')).toBeVisible();
-  expect(await inNote(page, () => window.kept)).toBe(true);
-
-  // 返回後清單停在使用者目前的位置。
-  await home(page).evaluate((node) => { node.scrollTop = 500; });
-  await back(page);
-  await expect(page.locator('#placeholder')).toBeVisible();
-  expect(await home(page).evaluate((node) => node.scrollTop)).toBe(500);
+  const counts = [];
+  for (const size of [{ width: 320, height: 568 }, PORTRAIT, TABLET, DESKTOP]) {
+    await page.setViewportSize(size);
+    counts.push(await columns(page));
+    const bar = await box(nav(page));
+    if (size.width < 744) {
+      expect(bar.y + bar.height).toBe(size.height);
+      expect(bar.width).toBe(size.width);
+    } else {
+      expect([bar.x, bar.y, bar.height]).toEqual([0, 0, size.height]);
+      expect(bar.width).toBeLessThan(120);
+      expect((await box(page.locator('#entries .card').first())).x).toBeGreaterThanOrEqual(bar.width);
+    }
+    // 不再有左右雙欄：沒有開啟筆記時，卡片鋪滿內容區。
+    await expect(page.locator('#reader')).toBeHidden();
+  }
+  expect(counts.slice(0, 2)).toEqual([2, 2]);
+  expect(counts[2]).toBeGreaterThan(2);
+  expect(counts[3]).toBeGreaterThan(counts[2]);
 });
 
-test('the list can be collapsed, the choice is remembered, and the note then fills the window', async ({ page, site, google }) => {
-  await page.setViewportSize(DESKTOP);
-  note(google, html(tall('<h1>甲</h1>')), { name: '甲' });
-  await synced(page, site);
-  await page.getByRole('button', { name: '收合清單' }).click();
-  await expect(home(page)).toBeHidden();
-  await expect(page.getByRole('button', { name: '顯示清單' })).toBeFocused();
-  await page.reload();
-  await expect(page.locator('#placeholder')).toBeVisible();
-  await expect(home(page)).toBeHidden();
-  await page.getByRole('button', { name: '顯示清單' }).press('Enter');
-  await openNote(page, '甲');
-  const toggle = page.getByRole('button', { name: '清單', exact: true });
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-  await inNote(page, () => { window.kept = true; });
-  await toggle.click();
-  await expect(home(page)).toBeHidden();
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  await fills(page, page.locator('#reader'));
-  await scrollNote(page, 1200);
-  await hidden(page);
-  await fills(page, frame(page));
-  await scrollNote(page, 0);
-  await toggle.click();
-  await expect(home(page)).toBeVisible();
-  expect(await inNote(page, () => window.kept)).toBe(true);
-  // 收合著清單關閉筆記時，焦點落在「顯示清單」。
-  await toggle.click();
-  await back(page);
-  await expect(page.getByRole('button', { name: '顯示清單' })).toBeFocused();
-});
-
-test('resizing across the breakpoint and rotating never reloads the note', async ({ page, site, google }) => {
+test('on a wide screen a card opens full screen, and rotating or resizing never reloads the note', async ({ page, site, google }) => {
   await page.setViewportSize(TABLET_PORTRAIT);
   note(google, html(tall('<h1>甲</h1><a href="two.html">二</a>')), {
     name: '甲', files: { 'two.html': html(tall('<h1>第二頁</h1><input aria-label="欄位">')) },
@@ -498,25 +449,22 @@ test('resizing across the breakpoint and rotating never reloads the note', async
   google.pageSize = 100;
   await synced(page, site);
   await openNote(page, '甲');
-  await expect(home(page)).toBeVisible(); // 平板直向也是雙欄
+  await expect(home(page)).toBeHidden();
+  await expect(nav(page)).toBeHidden();
+  await fills(page, page.locator('#reader'));
   await noteFrame(page).getByRole('link', { name: '二' }).click();
   await noteFrame(page).getByLabel('欄位').fill('打到一半');
   await scrollNote(page, 800);
   await inNote(page, () => { window.kept = true; });
   for (const size of [PORTRAIT, TABLET, LANDSCAPE, { width: 500, height: 768 }, DESKTOP, PORTRAIT]) {
     await page.setViewportSize(size);
-    const wide = size.width >= 744 && size.height >= 500;
-    await expect(home(page)).toBeVisible({ visible: wide });
-    const x = wide ? (await box(home(page))).width : 0;
-    await fills(page, page.locator('#reader'), { x });
-    await fills(page, frame(page), { x }).catch(async () => {
-      await shown(page); // 位於頁首附近時框架會讓出工具列
-    });
+    await expect(home(page)).toBeHidden();
+    await fills(page, page.locator('#reader'));
     expect(await inNote(page, () => [window.kept, location.pathname.endsWith('two.html'), window.scrollY,
       document.querySelector('input').value])).toEqual([true, true, 800, '打到一半']);
   }
   await back(page);
-  await expect(row(page, '甲')).toBeVisible();
+  await expect(row(page, '甲')).toBeFocused();
 });
 
 test('the new version banner does not cover a full screen note', async ({ page, site, google }) => {

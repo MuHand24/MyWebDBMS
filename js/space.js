@@ -1,5 +1,5 @@
 // 空間管理：顯示用量與每份筆記的大小，清除單份或全部本機筆記。只動這台裝置，不影響 Drive。
-import { deviceState, displayName, noteChains } from './browse.js';
+import { deviceState, displayName, entryChains } from './browse.js';
 import { ask } from './confirm.js';
 import { records, removeLocal, size } from './downloads.js';
 import { keeps, loadKeeps } from './keep.js';
@@ -28,7 +28,7 @@ function describe(record, catalog, entries, chains) {
 function lookup() {
   const catalog = options.catalog();
   const entries = noteEntries(catalog);
-  const chains = noteChains(catalog);
+  const chains = entryChains(catalog);
   return (record) => describe(record, catalog, entries, chains);
 }
 
@@ -36,7 +36,7 @@ function row(record, { where }) {
   const item = document.createElement('li');
   const name = displayName(record);
   const text = document.createElement('span');
-  text.className = 'entry';
+  text.className = 'space-entry';
   for (const [className, value] of [['name', name], ['path', where], ['state', size(record.size)]]) {
     const node = document.createElement('span');
     node.className = className;
@@ -45,7 +45,7 @@ function row(record, { where }) {
   }
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'more';
+  button.className = 'clear';
   button.textContent = '清除';
   button.setAttribute('aria-label', `清除本機筆記：${name}`);
   button.addEventListener('click', () => clearOne(record.id));

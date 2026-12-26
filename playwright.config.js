@@ -2,7 +2,7 @@ import './tests/browsers-path.js';
 import os from 'node:os';
 import { defineConfig } from '@playwright/test';
 
-const SPECS = /(app|browse|download|keep|reader|removed|sync|update|search|space|ai-note|layout)\.spec\.js/;
+const SPECS = /(app|browse|download|keep|reader|removed|sync|update|search|space|ai-note|layout|cards)\.spec\.js/;
 // 預設是手機直向（單欄）；其他尺寸由測試自己設定。
 const PHONE = { width: 390, height: 844 };
 

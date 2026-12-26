@@ -9,8 +9,8 @@
   <meta name="apple-mobile-web-app-title" content="MyWebDBMS">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f7f8fb" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#121315" media="(prefers-color-scheme: dark)">
   <title>MyWebDBMS</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -20,23 +20,22 @@
 </head>
 <body>
   <main id="home">
-    <header class="masthead">
-      <h1>MyWebDBMS</h1>
-      <button id="list-collapse" type="button">收合清單</button>
-    </header>
+    <h1>MyWebDBMS</h1>
 
     <section id="setup" hidden>
       <h2 id="setup-title" tabindex="-1">首次設定</h2>
-      <p>貼上 Google Drive 筆記根資料夾的連結或 ID。它只保存在這台裝置上。</p>
-      <label for="folder-input">筆記根資料夾連結或 ID</label>
-      <input id="folder-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <p id="input-error" role="status"></p>
-      <button id="save-folder" type="button" disabled>儲存並同步</button>
-      <button id="cancel-setup" type="button" hidden>取消</button>
+      <div class="group">
+        <h3>筆記資料夾</h3>
+        <p>貼上 Google Drive 筆記根資料夾的連結或 ID。它只保存在這台裝置上。</p>
+        <label for="folder-input">筆記根資料夾連結或 ID</label>
+        <input id="folder-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <p id="input-error" role="status"></p>
+        <button id="save-folder" class="primary" type="button" disabled>儲存並同步</button>
+      </div>
 
       <div id="account" hidden>
-        <section id="space" aria-labelledby="space-title">
-          <h2 id="space-title">空間管理</h2>
+        <section id="space" class="group" aria-labelledby="space-title">
+          <h3 id="space-title">空間管理</h3>
           <p id="space-usage"></p>
           <p id="space-persist"></p>
           <ul id="space-entries"></ul>
@@ -44,8 +43,8 @@
           <button id="space-clear-all" type="button" hidden>清除全部本機筆記</button>
           <p id="space-message" role="status"></p>
         </section>
-        <section aria-labelledby="signout-title">
-          <h2 id="signout-title">登出</h2>
+        <section class="group" aria-labelledby="signout-title">
+          <h3 id="signout-title">登出</h3>
           <p>登出會撤銷 Google 授權。已下載的筆記預設保留，仍可閱讀。</p>
           <label class="option"><input id="signout-clear" type="checkbox">同時清除這台裝置上的筆記、目錄、資料夾設定、離線保留、閱讀位置與最近紀錄</label>
           <button id="signout" type="button">登出</button>
@@ -57,61 +56,65 @@
     <p id="signout-link" hidden><a href="https://myaccount.google.com/connections" target="_blank" rel="noopener noreferrer">到 Google 帳戶檢查或撤銷授權</a></p>
 
     <section id="library" hidden>
-      <div class="toolbar">
-        <button id="sync" type="button" disabled>同步</button>
-        <button id="open-settings" type="button">設定</button>
+      <div id="searchbar" role="search">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+        <label class="sr-only" for="search">搜尋筆記名稱</label>
+        <input id="search" type="search" placeholder="搜尋筆記" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+        <button id="search-clear" class="icon-button" type="button" aria-label="清除搜尋" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
       <p id="synced-at"></p>
-      <p id="sync-status" role="status"></p>
-      <button id="sync-manage" type="button" hidden>管理空間</button>
-      <div id="sync-overall" hidden>
-        <p id="sync-progress"></p>
-        <progress id="sync-bar" aria-label="同步進度"></progress>
-      </div>
-      <button id="sync-cancel" type="button" hidden>取消同步</button>
-      <ul id="sync-failures"></ul>
-      <button id="sync-retry" type="button" hidden>重試失敗項目</button>
-      <button id="reauth" type="button" hidden>重新授權</button>
       <p id="notice" role="status"></p>
-      <p id="note-message" role="status"></p>
-      <div role="search">
-        <label for="search">搜尋筆記名稱</label>
-        <input id="search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
-        <button id="search-clear" type="button" hidden>清除搜尋</button>
-      </div>
       <section id="recent" aria-labelledby="recent-title" hidden>
-        <h2 id="recent-title">最近開啟</h2>
-        <ul id="recent-entries"></ul>
-        <button id="recent-clear" type="button">清除最近紀錄</button>
+        <div class="section-head">
+          <h2 id="recent-title">繼續閱讀</h2>
+          <button id="recent-clear" class="text-button" type="button">清除最近紀錄</button>
+        </div>
+        <ul id="recent-entries" class="grid"></ul>
+        <button id="recent-all" class="text-button" type="button" aria-controls="recent-entries" aria-expanded="false">顯示全部</button>
       </section>
       <div id="list-start"></div>
       <div id="results" hidden>
         <p id="results-summary" role="status"></p>
-        <ul id="result-entries"></ul>
+        <ul id="result-entries" class="grid"></ul>
       </div>
       <div id="browser" hidden>
-        <button id="up" type="button" hidden>返回上層</button>
-        <p id="location"></p>
-        <button id="keep-current" type="button" class="keep"></button>
+        <div id="files-bar">
+          <div class="path-row">
+            <button id="up" class="icon-button" type="button" aria-label="返回上層" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg></button>
+            <p id="location"><span class="sr-only">目前位置：</span><span id="location-path"></span></p>
+          </div>
+          <button id="keep-current" type="button" class="keep"></button>
+          <div class="section-head">
+            <button id="sort" class="text-button" type="button"></button>
+            <button id="view" class="icon-button" type="button"></button>
+          </div>
+        </div>
         <ul id="warnings"></ul>
-        <ul id="entries"></ul>
-        <p id="empty" hidden>這個分類沒有筆記或子分類。</p>
+        <div id="entries"></div>
+        <p id="empty" class="empty" hidden>這個分類沒有筆記或子分類。</p>
       </div>
-      <section id="device" aria-labelledby="device-title" hidden>
-        <h2 id="device-title">只存在這台裝置</h2>
-        <ul id="device-entries"></ul>
-      </section>
+      <div id="offline" hidden>
+        <section id="kept" aria-labelledby="kept-title" hidden>
+          <div class="section-head"><h2 id="kept-title">離線保留</h2></div>
+          <ul id="kept-entries" class="grid"></ul>
+        </section>
+        <section id="device" aria-labelledby="device-title" hidden>
+          <div class="section-head"><h2 id="device-title">只存在這台裝置</h2></div>
+          <ul id="device-entries" class="grid"></ul>
+        </section>
+        <p id="offline-empty" class="empty" hidden>還沒有保留任何分類或筆記。在卡片的「⋯」選「保留供離線使用」。</p>
+      </div>
     </section>
 
-    <section id="download" hidden>
-      <button id="download-back" type="button">返回清單</button>
+    <section id="download" class="group" hidden>
+      <button id="download-back" class="text-button" type="button">返回清單</button>
       <h2 id="download-title"></h2>
       <p id="download-message" role="status"></p>
       <p id="download-progress" role="status"></p>
       <progress id="download-bar" hidden></progress>
-      <div class="toolbar">
-        <button id="download-reauth" type="button" hidden>重新授權</button>
-        <button id="download-retry" type="button" hidden>重試</button>
+      <div class="choices">
+        <button id="download-reauth" class="primary" type="button" hidden>重新授權</button>
+        <button id="download-retry" class="primary" type="button" hidden>重試</button>
         <button id="download-manage" type="button" hidden>管理空間</button>
         <button id="download-cancel" type="button">取消下載</button>
       </div>
@@ -122,20 +125,47 @@
     <p id="auth-status" role="status"></p>
   </main>
 
-  <div id="placeholder">
-    <p>從清單選一份筆記開始閱讀。</p>
-    <button id="list-expand" type="button">顯示清單</button>
+  <div id="dock">
+    <button id="sync" type="button" aria-label="同步" disabled hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5M19 11a7.5 7.5 0 0 0-13-3M5 13a7.5 7.5 0 0 0 13 3"/></svg></button>
+    <div id="sync-panel" class="panel">
+      <button id="sync-dismiss" class="icon-button" type="button" aria-label="收起訊息"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      <p id="sync-status" role="status"></p>
+      <div id="sync-overall" hidden>
+        <p id="sync-progress"></p>
+        <progress id="sync-bar" aria-label="同步進度"></progress>
+      </div>
+      <ul id="sync-failures"></ul>
+      <p id="note-message" role="status"></p>
+      <div class="choices">
+        <button id="sync-cancel" type="button" hidden>取消同步</button>
+        <button id="sync-retry" type="button" hidden>重試失敗項目</button>
+        <button id="reauth" class="primary" type="button" hidden>重新授權</button>
+        <button id="sync-manage" type="button" hidden>管理空間</button>
+      </div>
+    </div>
+    <div id="update" class="panel" role="status" hidden>
+      <span>有新版本</span>
+      <button id="reload" class="primary" type="button">重新載入</button>
+      <button id="update-later" type="button">稍後</button>
+    </div>
   </div>
+
+  <nav id="nav" aria-label="主要" hidden>
+    <button type="button" data-tab="home" aria-current="page"><span class="pill"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg></span>首頁</button>
+    <button type="button" data-tab="offline"><span class="pill"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14"/></svg></span>離線</button>
+    <button type="button" data-tab="files"><span class="pill"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>檔案</button>
+    <button type="button" data-tab="settings"><span class="pill"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></span>設定</button>
+  </nav>
 
   <div id="reader" hidden>
     <div id="reader-stage">
       <div id="safe-probe" aria-hidden="true"></div>
       <header id="reader-bar">
         <div class="bar-row">
-          <button id="reader-back" type="button">返回</button>
-          <button id="reader-list" type="button" aria-controls="home">清單</button>
+          <button id="reader-back" class="icon-button" type="button" aria-label="返回"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg></button>
           <span id="reader-title"></span>
-          <button id="reader-sync" type="button">同步</button>
+          <button id="reader-sync" class="icon-button" type="button" aria-label="同步"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5M19 11a7.5 7.5 0 0 0-13-3M5 13a7.5 7.5 0 0 0 13 3"/></svg></button>
+          <button id="reader-more" class="icon-button" type="button" aria-label="更多動作"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path class="dots" d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
         </div>
         <div id="reader-update" class="bar-row" hidden>
           <span id="reader-update-text" role="status"></span>
@@ -157,9 +187,10 @@
     </div>
   </div>
 
-  <dialog id="menu" aria-labelledby="menu-title">
+  <dialog id="menu" tabindex="-1" aria-labelledby="menu-title">
     <h2 id="menu-title"></h2>
     <div class="choices">
+      <button id="menu-keep" class="keep" type="button"></button>
       <button id="menu-redownload" type="button">重新下載全部檔案</button>
       <button id="menu-delete" type="button">刪除本機副本</button>
       <button id="menu-close" type="button">關閉</button>
@@ -175,11 +206,5 @@
       <button id="confirm-delete" type="button">刪除</button>
     </div>
   </dialog>
-
-  <div id="update" role="status" hidden>
-    <span>有新版本</span>
-    <button id="reload" type="button">重新載入</button>
-    <button id="update-later" type="button">稍後</button>
-  </div>
 </body>
 </html>

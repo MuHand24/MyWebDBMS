@@ -5,6 +5,7 @@ const STORES = ['settings', 'notes'];
 const TIMEOUT_MS = 2000;
 const RECORD_TIMEOUT_MS = 10_000; // 寫入下載紀錄：放棄就等於整份白抓
 
+const writing = new Set(); // 還沒落地的寫入
 let blockedListener = () => {};
 /** 其他分頁占住舊版資料庫時呼叫 listener(true)，解除後呼叫 listener(false)。 */
 export function onStorageBlocked(listener) {
@@ -16,7 +17,7 @@ export function onStorageBlocked(listener) {
  * 逾時之後不會再寫入。等待其他分頁關閉（blocked）期間不計時。
  */
 function run(storeName, mode, action, timeout = TIMEOUT_MS) {
-  return new Promise((resolve, reject) => {
+  const operation = new Promise((resolve, reject) => {
     let expired = false;
     let transaction = null;
     let timer = null;
@@ -71,6 +72,17 @@ function run(storeName, mode, action, timeout = TIMEOUT_MS) {
       }
     };
   });
+  if (mode === 'readwrite') {
+    writing.add(operation);
+    const done = () => writing.delete(operation);
+    operation.then(done, done);
+  }
+  return operation;
+}
+
+/** 等這個分頁的寫入都落地或放棄。清除本機資料前呼叫，以免清完又被寫回。 */
+export async function writesSettled() {
+  while (writing.size) await Promise.allSettled([...writing]);
 }
 
 /** 完成升級。啟動時先呼叫它，之後的讀取才不會排在被占住的升級後面逾時。 */

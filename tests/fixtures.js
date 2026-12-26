@@ -109,3 +109,34 @@ export const test = base.extend({
     await use('範例筆記');
   },
 });
+
+/** 底部（寬螢幕在左側）導覽列的分頁。 */
+export const goTab = (page, name) => page.locator('#nav').getByRole('button', { name, exact: true }).click();
+export const openMore = (page, name) => page.getByRole('button', { name: `更多動作：${name}`, exact: true }).click();
+export const closeMenu = (page) => page.getByRole('button', { name: '關閉', exact: true }).click();
+export const keepSwitch = (page, name) => page.getByRole('button', { name: `離線保留：${name}`, exact: true });
+
+/** 從卡片的「⋯」切換離線保留；「全部筆記」的開關在「檔案」分頁上。 */
+export async function toggleKeep(page, name) {
+  if (name === '全部筆記') await goTab(page, '檔案');
+  else await openMore(page, name);
+  await keepSwitch(page, name).click();
+}
+
+/** 打開「⋯」做斷言，然後關閉。 */
+export async function inMenu(page, name, check) {
+  await openMore(page, name);
+  await check();
+  await closeMenu(page);
+}
+
+/** 裝置上某份筆記已寫入的閱讀位置；換版本重開前用它確認舊版寫完了。 */
+export const savedPosition = (page, id) => page.evaluate((note) => new Promise((resolve) => {
+  indexedDB.open('mywebdbms').onsuccess = ({ target }) => {
+    const request = target.result.transaction('settings').objectStore('settings').get(`position:${note}`);
+    request.onsuccess = () => {
+      target.result.close();
+      resolve(request.result?.y);
+    };
+  };
+}), id);

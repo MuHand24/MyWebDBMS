@@ -1,6 +1,7 @@
 // 工作單 03：首次設定與瀏覽分類。
 import { test, expect, entryNames, noteState, folderField, saveButton, setup, syncButton,
-  fastForwardUntil, persistent, status, synced } from './fixtures.js';
+  fastForwardUntil, persistent, status, synced, goTab,
+} from './fixtures.js';
 import { entry, FAKE_ROOT_ID, FAKE_TOKEN } from './server.js';
 
 const ROOT_NAMES = ['<b>不是粗體</b>', '程式筆記', '旅行 清單'];
@@ -261,7 +262,7 @@ test('a new root folder replaces the catalog only after it scans', async ({ page
 
   await page.getByRole('button', { name: '設定' }).click();
   await expect(folderField(page)).toHaveValue(FAKE_ROOT_ID);
-  await page.getByRole('button', { name: '取消' }).click();
+  await goTab(page, '首頁');
   await expect(entryNames(page)).toHaveText(ROOT_NAMES);
 
   await changeFolder(page, 'no-such-folder');

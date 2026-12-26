@@ -1,6 +1,8 @@
 // 介面：串接設定、授權、同步與瀏覽。
 import { loadAuth } from './auth.js';
-import { clearSearch, initBrowse, markCurrent, refreshBrowse, showCatalog } from './browse.js';
+import {
+  clearSearch, currentTab, initBrowse, noteMenuInfo, refreshBrowse, showCatalog, showTab,
+} from './browse.js';
 import { RootError, scanCatalog } from './catalog.js';
 import { config } from './config.js';
 import { ask } from './confirm.js';
@@ -11,13 +13,15 @@ import {
   recordsChanged, redownload, removeLocal, setupDownloads, size, stopDownloads, downloadShown,
 } from './downloads.js';
 import { coveredNotes, keeps, loadKeeps, setKeep } from './keep.js';
-import { setListCollapsed } from './layout.js';
 import { openMenu, setupNoteMenu } from './note-menu.js';
 import { removeAllData } from './library.js';
-import { closeReader } from './reader.js';
+import { resumePreviews, suspendPreviews } from './preview.js';
+import { closeReader, leaveReader, readingNote, showUpdate } from './reader.js';
 import { clearRecent } from './recent.js';
 import { lossSummary, renderSpace, setupSpace } from './space.js';
-import { clearStorage, getNotes, getSetting, onStorageBlocked, openStorage, setSetting } from './store.js';
+import {
+  clearStorage, getNotes, getSetting, onStorageBlocked, openStorage, setSetting, writesSettled,
+} from './store.js';
 import { adoptRoots, createNoteSync, needsSignIn } from './sync.js';
 import { askOtherTabs, onTabRequest } from './tabs.js';
 import { watchForUpdates } from './update.js';
@@ -45,6 +49,7 @@ let leftover = null; // 上一次沒有完成的筆記，可以只重試它們
 let work = null; // 進行中的掃描或筆記更新，停止時要等它結束
 let stops = 0; // 被 stopWork() 打斷的工作不再寫入
 let keepNotice = ''; // 「下次同步時下載」的訊息；同步開始或完成後就過時
+let lastTab = 'home'; // 離開「設定」時回到的分頁
 
 function updateButtons() {
   saveButton.disabled = !auth;
@@ -112,17 +117,27 @@ function dropKeepNotice() {
   keepNotice = '';
 }
 
-function showLibrary() {
+/** 首次設定完成前沒有分頁可切換。 */
+function showNav() {
+  element('nav').hidden = !folderId;
+  element('sync').hidden = !folderId;
+}
+
+function showLibrary(tab = 'home') {
   leaveDownload();
   showSignOut();
   element('setup').hidden = true;
   element('library').hidden = false;
+  showNav();
+  showTab(tab);
   renderLibrary();
 }
 
 function showSetup() {
+  if (currentTab() !== 'settings') lastTab = currentTab();
+  showNav();
+  showTab('settings');
   element('setup-title').textContent = folderId ? '設定' : '首次設定';
-  element('cancel-setup').hidden = !folderId;
   if (folderId) folderInput.value = folderId;
   show('input-error', '');
   leaveDownload();
@@ -135,7 +150,6 @@ function showSetup() {
 }
 
 function manageSpace() {
-  setListCollapsed(false, false);
   showSetup();
   element('space').scrollIntoView();
 }
@@ -533,6 +547,7 @@ async function reloadCatalog() {
 
 /** 登出或清除後，記憶體裡不留任何本機資料。 */
 function forgetEverything() {
+  lastTab = 'home';
   folderId = '';
   catalog = null;
   folderInput.value = '';
@@ -585,11 +600,13 @@ async function signOut() {
   button.disabled = true;
   showSignOut('正在登出…');
   const revoking = revoke(dropToken());
+  if (clear) suspendPreviews();
   try {
     const [, replies] = await Promise.all([stopWork(), askOtherTabs({ type: 'signout', clear })]);
     let cleared = '';
     if (clear) {
       try {
+        await writesSettled();
         await clearStorage();
         await removeAllData();
         forgetEverything();
@@ -603,6 +620,7 @@ async function signOut() {
     if (result === 'none' && replies.includes('ok')) result = 'ok';
     showSignOut(`已登出，這台裝置上的授權已丟棄。${cleared}${REVOKE_MESSAGES[result]}`, true);
   } finally {
+    resumePreviews();
     button.disabled = false;
   }
 }
@@ -616,10 +634,13 @@ onTabRequest(async ({ type, clear }) => {
   const revoking = revoke(dropToken());
   await stopWork();
   if (clear) {
+    suspendPreviews();
     closeReader();
     element('menu').close();
     element('confirm').close();
+    await writesSettled(); // 回覆之後才會開始清除
     forgetEverything();
+    resumePreviews();
   }
   showSignOut(clear ? '已在另一個分頁登出並清除本機資料。' : '已在另一個分頁登出。');
   // 回覆不能被撤銷拖住；逾時就不算成功。
@@ -651,15 +672,21 @@ syncButton.addEventListener('click', requestSync);
 reauthButton.addEventListener('click', requestSync);
 cancelButton.addEventListener('click', cancelSync);
 retryButton.addEventListener('click', () => withToken(retryNotes));
-element('open-settings').addEventListener('click', () => {
-  showSetup();
-  element('setup-title').focus();
+const navButton = (tab) => element('nav').querySelector(`[data-tab="${tab}"]`);
+element('nav').addEventListener('click', (event) => {
+  const tab = event.target.closest('button')?.dataset.tab;
+  if (tab === 'settings') {
+    showSetup();
+    element('setup-title').focus();
+  } else if (tab) {
+    if (element('library').hidden) showLibrary(tab);
+    else showTab(tab);
+  }
 });
 function leaveSetup() {
-  showLibrary();
-  element('open-settings').focus();
+  showLibrary(lastTab);
+  navButton('settings').focus();
 }
-element('cancel-setup').addEventListener('click', leaveSetup);
 // Esc 返回清單；閱讀器與對話框各自處理。搜尋框的 Esc 只清除搜尋。
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing
@@ -675,6 +702,23 @@ document.addEventListener('keydown', (event) => {
     leaveSetup();
   }
 });
+
+// 右下角的訊息與按鈕會蓋住內容：底部留出同樣的高度。
+new ResizeObserver(([entry]) => {
+  document.documentElement.style.setProperty('--dock', `${entry.borderBoxSize[0].blockSize}px`);
+}).observe(element('dock'));
+
+// 訊息可以收起；內容有變化時再出現。順利完成的訊息過一會兒自己收起。
+const panel = element('sync-panel');
+let dismissal = null;
+element('sync-dismiss').addEventListener('click', () => panel.classList.add('dismissed'));
+new MutationObserver(() => {
+  clearTimeout(dismissal);
+  panel.classList.remove('dismissed');
+  if (element('sync-status').textContent.startsWith('同步完成') && !element('note-message').textContent) {
+    dismissal = setTimeout(() => panel.classList.add('dismissed'), 4000);
+  }
+}).observe(panel, { subtree: true, childList: true, characterData: true });
 element('update-later').addEventListener('click', () => element('update').classList.add('later'));
 setupDownloads({
   onChange: () => {
@@ -684,7 +728,7 @@ setupDownloads({
     renderSpace();
   },
   onRemote: reloadCatalog,
-  onView: markCurrent,
+  onReaderMore: ({ id, title }) => openMenu({ ...noteMenuInfo(id, title), reading: true }),
   syncing: () => current?.notes.activeId(),
   session: {
     token: validToken,
@@ -695,10 +739,18 @@ setupDownloads({
   },
 });
 setupNoteMenu({
-  redownload,
-  remove: async (id, title) => {
+  keep: async (id, on, name) => {
+    await toggleKeep(id, on, name);
+    // 閱讀中看不到清單側的訊息，在工具列下方再說一次。
+    if (readingNote()) showUpdate(element('note-message').textContent);
+  },
+  redownload: ({ id, title, reading }) => {
+    if (reading) leaveReader(); // 下載畫面在清單這一側
+    redownload(id, title);
+  },
+  remove: async (id, title, options) => {
     try {
-      await removeLocal(id);
+      await removeLocal(id, options);
       show('note-message', `已刪除「${title}」的本機副本。`);
     } catch {
       show('note-message', `無法刪除「${title}」的本機副本，請關閉 App 重新開啟後再試。`);
@@ -710,7 +762,6 @@ initBrowse({
   stateOf: noteState,
   records: () => records,
   keeps,
-  onKeep: toggleKeep,
   onMore: openMenu,
 });
 

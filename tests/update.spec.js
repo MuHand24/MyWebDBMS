@@ -2,6 +2,7 @@
 import {
   test, expect, back, cacheNames, entryNames, folderField, noteHeading, openNote, persistent, saveButton, setup, status,
   synced, syncButton,
+  goTab, inMenu, keepSwitch, savedPosition,
 } from './fixtures.js';
 import { FAKE_ROOT_ID } from './server.js';
 
@@ -118,7 +119,7 @@ test('upgrading from the deployed shell-v1 keeps the folder', async ({ page, sit
   await page.getByRole('button', { name: '設定' }).click();
   await expect(folderField(page)).toHaveValue(FAKE_ROOT_ID);
   await expect(banner(page)).toBeHidden();
-  await page.getByRole('button', { name: '取消' }).click();
+  await goTab(page, '首頁');
   await syncButton(page).click();
   await expect(status(page)).toHaveText('同步完成。');
   await openNote(page, '旅行 清單');
@@ -223,6 +224,7 @@ test('upgrading to the responsive layout keeps notes, keep marks, settings and p
     await expect(noteHeading(old)).toHaveText('旅行');
     await root.evaluate(() => window.scrollTo(0, 900));
     await old.locator('#reader-back').press('Enter');
+    await expect.poll(() => savedPosition(old, 'trip')).toBe(900); // 寫完才關閉舊版
     const [oldShell] = await shells(old);
 
     site.revision = null;
@@ -239,7 +241,7 @@ test('upgrading to the responsive layout keeps notes, keep marks, settings and p
     await offline.goto(site.url);
     const item = offline.locator('#entries li').filter({ hasText: '旅行 清單' });
     await expect(item.locator('.state')).toHaveText('已下載');
-    await expect(item.locator('.keep')).toHaveAttribute('aria-pressed', 'true');
+    await inMenu(offline, '旅行 清單', () => expect(keepSwitch(offline, '旅行 清單')).toHaveAttribute('aria-pressed', 'true'));
     await openNote(offline, '旅行 清單');
     await expect.poll(() => offline.frameLocator('#reader iframe').locator(':root').evaluate(() => window.scrollY)).toBe(900);
     await offline.locator('#reader-back').press('Enter');

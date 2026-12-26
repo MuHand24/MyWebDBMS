@@ -1,6 +1,5 @@
 // 閱讀器：在主程式的框架內顯示筆記，並記住每份筆記的閱讀位置。
 import { canvasColor, padSides, paint } from './appearance.js';
-import { listScroller, listShown, wide } from './layout.js';
 import { versionRoot, cleanUp } from './library.js';
 import { watchLinks } from './links.js';
 import { getSetting, setSetting } from './store.js';
@@ -33,8 +32,8 @@ const notice = element('reader-notice');
 let view = null; // 開啟中的筆記
 let generation = 0; // 只開啟最後要求的那一份
 let listY = 0;
-let listStart = 0; // 清單起點在頁面上的位置；上方的「最近開啟」高度會改變
-let actions = { onSync: () => {}, onReload: () => {}, onView: () => {} };
+let listStart = 0; // 清單起點在頁面上的位置；上方的「繼續閱讀」高度會改變
+let actions = { onSync: () => {}, onReload: () => {}, onMore: () => {}, onColor: () => {} };
 
 export function setupReader(handlers) {
   actions = handlers;
@@ -43,7 +42,7 @@ export function setupReader(handlers) {
 /** 開啟中的筆記與它固定的版本。 */
 export const readingNote = () => view && { id: view.id, title: view.title, cacheName: view.cacheName };
 
-export const focusNote = () => view?.frame.focus({ preventScroll: true });
+const focusNote = () => view?.frame.focus({ preventScroll: true });
 
 /** 閱讀器裡的更新訊息；action 是「重新授權」要做的事，full 代表裝置空間不足。 */
 export function showUpdate(message, action = null, full = false) {
@@ -74,27 +73,28 @@ export function noteDeleted() {
 
 export const positionKey = (id) => `position:${id}`;
 
-/** 離開清單前記下捲動位置。 */
-const startOfList = () => element('list-start').getBoundingClientRect().top + listScroller().scrollTop;
+const scroller = () => document.scrollingElement;
+const listShown = () => home.getClientRects().length > 0;
+const startOfList = () => element('list-start').getBoundingClientRect().top + scroller().scrollTop;
 
-/** 清單不在畫面上時（閱讀中或下載畫面）量不到位置，保留先前記的。 */
+/** 離開清單前記下捲動位置。清單不在畫面上時（閱讀中或下載畫面）量不到，保留先前記的。 */
 export function rememberList() {
   if (!listShown() || element('library').hidden) return;
-  listY = listScroller().scrollTop;
+  listY = scroller().scrollTop;
   listStart = startOfList();
 }
 
 export function restoreList() {
-  listScroller().scrollTop = listY > listStart ? listY + startOfList() - listStart : listY;
+  scroller().scrollTop = listY > listStart ? listY + startOfList() - listStart : listY;
 }
 
 /** 回到清單時把焦點放在剛才開啟的那一份。 */
 export function focusEntry(id) {
-  // 「最近開啟」也可能列著同一份，優先回到搜尋結果或分類清單裡的那一列。
-  const entry = ['result-entries', 'entries', 'device-entries', 'recent-entries']
+  // 「繼續閱讀」也可能列著同一份，優先回到搜尋結果或分類裡的那一張。
+  const entry = ['result-entries', 'entries', 'kept-entries', 'device-entries', 'recent-entries']
     .flatMap((list) => [...element(list).querySelectorAll('.entry.note')])
     .find((node) => node.dataset.id === id && node.getClientRects().length);
-  (entry ?? element(listShown() ? 'open-settings' : 'list-expand')).focus({ preventScroll: true });
+  (entry ?? element('nav').querySelector('[aria-current]')).focus({ preventScroll: true });
 }
 
 /** 放棄尚未完成的開啟。 */
@@ -174,7 +174,6 @@ export async function openNote({ id, title, cacheName, release, warnings = [] })
   };
   frame.addEventListener('load', wake);
   wake();
-  actions.onView(id);
   focusNote();
   return true;
 }
@@ -194,16 +193,16 @@ function closeView() {
 function close(focus = true) {
   cancelOpen();
   const id = view?.id;
-  // 雙欄時清單一直在畫面上，停在使用者目前看的地方。
-  const restore = !listShown() || !wide.matches;
   closeView();
   reader.hidden = true;
   document.body.classList.remove('reading');
   paint(null);
-  actions.onView(null);
-  if (restore) restoreList();
+  restoreList();
   if (focus && id) focusEntry(id);
 }
+
+/** 回到清單。 */
+export const leaveReader = () => close();
 
 function showNotice(url) {
   element('reader-notice-text').textContent = `這個連結指向筆記以外的位置，沒有開啟：${url}`;
@@ -289,7 +288,12 @@ function check() {
 /** 底色與左右內距跟著目前的文件。 */
 function appear(doc) {
   const color = canvasColor(doc);
-  if (color) paint(color);
+  if (color) {
+    paint(color);
+    // 卡片預覽取的是首頁，底色也只記首頁的。
+    const url = view.page.url.split(/[?#]/)[0];
+    if (url === view.root || url === `${view.root}index.html`) actions.onColor(view.id, view.cacheName, color);
+  }
   if (doc.readyState !== 'loading') padSides(doc, insets());
 }
 
@@ -455,8 +459,6 @@ element('reader-bar').addEventListener('click', (event) => {
 });
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || event.defaultPrevented || !view || document.querySelector('dialog[open]')) return;
-  // 雙欄時焦點在清單，Esc 不關閉右邊的筆記。
-  if (wide.matches && !reader.contains(event.target)) return;
   event.preventDefault();
   close();
 });
@@ -469,10 +471,8 @@ function rearrange() {
 window.addEventListener('resize', rearrange);
 matchMedia('(orientation: portrait)').addEventListener('change', showBar);
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', rearrange);
-wide.addEventListener('change', () => {
-  if (listShown() && !element('library').hidden) restoreList();
-});
 element('reader-sync').addEventListener('click', () => { if (view) actions.onSync(readingNote()); });
+element('reader-more').addEventListener('click', () => { if (view) actions.onMore(readingNote()); });
 element('reader-reauth').addEventListener('click', () => view?.reauthorize?.());
 element('reader-reload').addEventListener('click', async () => {
   const current = view;

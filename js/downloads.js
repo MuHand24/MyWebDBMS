@@ -4,9 +4,10 @@ import { createDownload, NoteError, revision } from './download.js';
 import { forgetKeeps, loadKeeps, setKeep } from './keep.js';
 import { cleanUp, deletedKey, holdVersion, isStored } from './library.js';
 import {
-  cancelOpen, focusEntry, focusNote, noteDeleted, openNote, positionKey, readingNote, rememberList, restoreList,
+  cancelOpen, focusEntry, noteDeleted, openNote, positionKey, readingNote, rememberList, restoreList,
   setupReader, showUpdate, versionChanged,
 } from './reader.js';
+import { forgetPreview, rememberColor, setupPreviews } from './preview.js';
 import { addRecent, forgetRecent, loadRecent } from './recent.js';
 import { deleteNote, deleteSetting, getNote, getNotes, removeNote, setSetting } from './store.js';
 import { needsSignIn } from './sync.js';
@@ -45,8 +46,10 @@ export function setupDownloads(options) {
   setupReader({
     onSync: syncNote,
     onReload: ({ id, title }) => openStored(id, title, true),
-    onView: options.onView,
+    onMore: options.onReaderMore,
+    onColor: rememberColor,
   });
+  setupPreviews((id, version) => records.get(id)?.cacheName === version);
 }
 
 async function refreshRecords() {
@@ -123,9 +126,7 @@ export function openEntry(entry, title, rootId) {
   rememberList();
   show('note-message', '');
   if (records.has(entry.id)) {
-    // 雙欄時點開著的那一份：留在原處，不重新載入。
-    if (readingNote()?.id === entry.id) focusNote();
-    else openStored(entry.id, title);
+    openStored(entry.id, title);
     return;
   }
   showJob(jobFor(entry, title, { rootId }));
@@ -277,6 +278,7 @@ export async function removeLocal(id, { unkeep = true } = {}) {
   const record = await getNote(id);
   if (unkeep) await setKeep(id, false);
   await deleteSetting(positionKey(id));
+  await forgetPreview(id);
   if (record && !navigator.locks) {
     for (const name of [record.cacheName, ...(record.retired ?? []).map((old) => old.cacheName)]) {
       await setSetting(deletedKey(name), Date.now());
@@ -304,6 +306,7 @@ async function openStored(id, title, reload = false) {
       release();
       if ((await getNote(id))?.cacheName === record.cacheName) {
         await deleteNote(id, record.cacheName).catch(() => {});
+        await forgetPreview(id).catch(() => {});
         record = null;
         break;
       }

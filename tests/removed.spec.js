@@ -2,6 +2,7 @@
 import {
   test, expect, addNote, back, cacheNames, entryNames, html, noteHeading, noteState, openNote, persistent, row, setup,
   status, synced, syncButton,
+  goTab, inMenu, keepSwitch, toggleKeep,
 } from './fixtures.js';
 import { entry, FAKE_ROOT_ID } from './server.js';
 
@@ -14,7 +15,6 @@ const redownloadButton = (page) => page.getByRole('button', { name: '重新下�
 const deleteButton = (page) => page.getByRole('button', { name: '刪除本機副本' });
 const confirmation = (page) => page.getByRole('alertdialog');
 const message = (page) => page.locator('#note-message');
-const keep = (page, name) => page.getByRole('button', { name: `離線保留：${name}`, exact: true });
 const noteCaches = (page) => cacheNames(page, 'note:');
 
 async function sync(page, expected = /^同步完成。/) {
@@ -68,6 +68,7 @@ test('only a complete scan marks notes as removed; they stay readable offline an
 
   google.fault = () => null;
   await sync(page);
+  await goTab(page, '離線');
   await expect(page.getByRole('heading', { name: '只存在這台裝置' })).toBeVisible();
   await expect(where(page, 'a')).toHaveText('雲端已移除');
   await expect(entryNames(page)).toHaveText(['其他', 'b']);
@@ -77,17 +78,21 @@ test('only a complete scan marks notes as removed; they stay readable offline an
 
   await context.setOffline(true);
   await page.reload();
+  await goTab(page, '離線');
   await expect(where(page, 'a')).toHaveText('雲端已移除');
   await deviceRow(page, 'a').locator('.entry').click();
   await expect(noteHeading(page)).toHaveText('a 舊');
   await back(page);
+  await goTab(page, '首頁');
   await context.setOffline(false);
 
   restore();
   google.change('a-index.html', { content: html('<h1>a 新</h1>') });
   google.change('a', { parents: ['other'], name: '搬家' });
   await sync(page, '同步完成。已更新 1 份筆記。');
+  await goTab(page, '離線');
   await expect(device(page)).toBeHidden();
+  await goTab(page, '首頁');
   await page.locator('#entries .entry').filter({ hasText: '其他' }).click();
   await expect(noteState(page, '搬家')).toHaveText('已下載');
   await openNote(page, '搬家');
@@ -98,6 +103,7 @@ test('a folder note that loses index.html is removed and keeps its local copy', 
   await downloaded(page, site, google, 'a');
   google.change('a-index.html', { name: 'home.html' });
   await sync(page, '同步完成。');
+  await goTab(page, '離線');
   await expect(where(page, 'a')).toHaveText('雲端已移除');
   await expect(page.locator('#entries .entry.category')).toContainText('a');
   await deviceRow(page, 'a').locator('.entry').click();
@@ -111,6 +117,7 @@ test('notes of another root are listed as outside the folder, never as removed',
   await page.getByRole('button', { name: '設定' }).click();
   await setup(page, 'root2');
   await expect(status(page)).toHaveText('同步完成。');
+  await goTab(page, '離線');
   await expect(where(page, 'a')).toHaveText('不在目前資料夾中');
   await sync(page);
   await expect(where(page, 'a')).toHaveText('不在目前資料夾中');
@@ -130,6 +137,7 @@ test('notes of another root are listed as outside the folder, never as removed',
   await page.getByRole('button', { name: '設定' }).click();
   await setup(page, FAKE_ROOT_ID);
   await expect(status(page)).toHaveText('同步完成。');
+  await goTab(page, '離線');
   await expect(where(page, 'a')).toHaveText('雲端已移除');
 });
 
@@ -147,22 +155,25 @@ test('a download that finishes after the folder changed still belongs to its own
   await setup(page, 'root2');
   await expect(status(page)).toHaveText('同步完成。');
   release();
+  await goTab(page, '離線');
   await expect(where(page, 'a')).toHaveText('不在目前資料夾中');
   removeNote(google, 'a');
   await page.getByRole('button', { name: '設定' }).click();
   await setup(page, FAKE_ROOT_ID);
+  await goTab(page, '離線');
   await expect(where(page, 'a')).toHaveText('雲端已移除');
 });
 
 test('deleting asks first with cancel focused, then clears the copy, position and mark', async ({ page, site, google }) => {
   await downloaded(page, site, google, 'a');
-  await keep(page, 'a').click();
+  await toggleKeep(page, 'a');
   await openNote(page, 'a');
   await page.frameLocator('#reader iframe').getByRole('link', { name: '下一頁' }).click();
   await expect(noteHeading(page)).toHaveText('a 第二頁');
   await back(page);
   const restore = removeNote(google, 'a');
   await sync(page);
+  await goTab(page, '離線');
 
   await more(page, 'a').click();
   await deleteButton(page).click();
@@ -184,7 +195,8 @@ test('deleting asks first with cancel focused, then clears the copy, position an
   // 重新出現：沒有標記所以不會自動下載，重新下載後從首頁開始。
   restore();
   await sync(page, '同步完成。');
-  await expect(keep(page, 'a')).toHaveAttribute('aria-pressed', 'false');
+  await goTab(page, '首頁');
+  await inMenu(page, 'a', () => expect(keepSwitch(page, 'a')).toHaveAttribute('aria-pressed', 'false'));
   await expect(noteState(page, 'a')).toHaveText('未下載');
   await openNote(page, 'a');
   await expect(noteHeading(page)).toHaveText('a 舊');
@@ -200,11 +212,13 @@ for (const locks of [true, false]) {
     const other = await context.newPage();
     if (!locks) await noLocks(other);
     await other.goto(site.url);
+    await goTab(other, '離線');
     await deviceRow(other, 'a').locator('.entry').click();
     await expect(noteHeading(other)).toHaveText('a 舊');
     // 名稱裡的時間改舊，模擬很久以前下載的版本。
     if (!locks) await page.clock.setFixedTime(new Date(Date.now() + 25 * 3600 * 1000));
 
+    await goTab(page, '離線');
     await more(page, 'a').click();
     await deleteButton(page).click();
     await page.getByRole('button', { name: '刪除', exact: true }).click();
@@ -224,7 +238,8 @@ test('redownloading fetches every file and only switches when all succeed', asyn
   await downloaded(page, site, google, 'a');
   const before = await noteCaches(page);
   await more(page, 'a').click();
-  await expect(deleteButton(page)).toBeHidden();
+  await expect(deleteButton(page)).toBeVisible();
+  await expect(redownloadButton(page)).toBeVisible();
   await page.getByRole('button', { name: '關閉', exact: true }).click();
 
   // 快取內容壞了但大小相同：差異比對看不出來，重新下載才修得好。
@@ -299,7 +314,9 @@ test('the deployed download release upgrades without losing notes, positions or 
     await expect(noteState(page, 'a')).toHaveText('已下載');
     removeNote(google, 'a');
     await sync(page, '同步完成。');
+    await goTab(page, '離線');
     await expect(where(page, 'a')).toHaveText('雲端已移除');
+    await goTab(page, '首頁');
     await expect(noteState(page, 'b')).toHaveText('已下載');
     await row(page, 'b').click();
     await expect(noteHeading(page)).toHaveText('b 舊');

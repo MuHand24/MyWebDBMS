@@ -1,6 +1,7 @@
 // 工作單 09：搜尋與最近開啟。
 import {
   test, expect, addNote, back, noteHeading, openNote, persistent, row, synced, syncButton, status,
+  goTab,
 } from './fixtures.js';
 import { entry, FAKE_ROOT_ID } from './server.js';
 
@@ -126,13 +127,14 @@ test('recent notes are ordered, unique, limited, survive restarts and never brea
       await page.getByRole('button', { name: '清除', exact: true }).click();
       await expect(page.locator('#space-message')).toContainText(`「${id}」`);
     }
-    await page.getByRole('button', { name: '取消', exact: true }).click();
+    await goTab(page, '首頁');
     google.files = google.files.filter((file) => !['n7', 'n9'].includes(file.id) && !['n7', 'n9'].includes(file.parents[0]));
     await syncButton(page).click();
     await expect(status(page)).toHaveText('同步完成。');
     await expect(recentNames(page)).toHaveText(['改名後', 'n10', 'n9', 'n8', 'n6', 'n4', 'n3', 'n2', 'n1']);
     await expect(recent(page).locator('.state').nth(2)).toHaveText('雲端已移除');
     await expect(recent(page).locator('.state').nth(3)).toHaveText('未下載');
+    await page.getByRole('button', { name: /^顯示全部/ }).click();
     await recent(page).locator('.entry').nth(2).click();
     await expect(noteHeading(page)).toHaveText('n9 舊');
     await back(page);

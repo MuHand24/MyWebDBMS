@@ -1,11 +1,12 @@
 // 工作單 11：空間管理與登出。
 import {
   test, expect, addNote, back, cacheNames, noteHeading, noteState, openNote, row, setup, status, synced, syncButton,
+  goTab, inMenu, keepSwitch, toggleKeep,
 } from './fixtures.js';
 import { entry, FAKE_ROOT_ID, FAKE_TOKEN } from './server.js';
 
 const settings = (page) => page.getByRole('button', { name: '設定', exact: true }).click();
-const leaveSettings = (page) => page.getByRole('button', { name: '取消', exact: true }).click();
+const leaveSettings = (page) => goTab(page, '首頁');
 const rows = (page) => page.locator('#space-entries li');
 const rowNames = (page) => rows(page).locator('.name');
 const spaceMessage = (page) => page.locator('#space-message');
@@ -13,7 +14,6 @@ const clearOne = (page, name) => page.getByRole('button', { name: `清除本機�
 const clearAll = (page) => page.getByRole('button', { name: '清除全部本機筆記' }).click();
 const dialog = (page) => page.getByRole('alertdialog');
 const confirm = (page, name) => dialog(page).getByRole('button', { name, exact: true }).click();
-const keep = (page, name) => page.getByRole('button', { name: `離線保留：${name}`, exact: true });
 const noteCaches = (page) => cacheNames(page, 'note:');
 const signOut = (page) => page.getByRole('button', { name: '登出', exact: true }).click();
 const signOutStatus = (page) => page.locator('#signout-status');
@@ -65,8 +65,8 @@ test('sizes are listed and notes can be cleared one by one or all at once', asyn
   google.change('gone-two.html', { content: 'x'.repeat(5000) });
   await synced(page, site);
   await download(page, 'small', 'gone');
-  await keep(page, 'small').click();
-  await keep(page, '課程').click();
+  await toggleKeep(page, 'small');
+  await toggleKeep(page, '課程');
   // 開始同步後，「下次同步時下載」的訊息就清掉。
   await expect(page.locator('#note-message')).toContainText('尚未下載的 1 份筆記會在下次同步時下載');
   const all = google.files;
@@ -126,11 +126,11 @@ test('sizes are listed and notes can be cleared one by one or all at once', asyn
   await confirm(page, '清除');
   await expect(rowNames(page)).toHaveText(['課內']);
   await leaveSettings(page);
-  await expect(keep(page, 'small')).toHaveAttribute('aria-pressed', 'false');
-  await expect(keep(page, '課程')).toHaveAttribute('aria-pressed', 'true');
+  await inMenu(page, 'small', () => expect(keepSwitch(page, 'small')).toHaveAttribute('aria-pressed', 'false'));
+  await inMenu(page, '課程', () => expect(keepSwitch(page, '課程')).toHaveAttribute('aria-pressed', 'true'));
 
   // 清除全部時停下進行中的同步與下載。
-  await keep(page, 'later').click();
+  await toggleKeep(page, 'later');
   google.fault = ({ kind, id }) => (kind === 'media' && id === 'later-two.html' ? 'hang' : null);
   google.requests.length = 0;
   await syncButton(page).click();
@@ -149,7 +149,7 @@ test('sizes are listed and notes can be cleared one by one or all at once', asyn
   await context.setOffline(true);
   await page.reload();
   await expect(noteState(page, 'small')).toHaveText('未下載');
-  await expect(keep(page, 'later')).toHaveAttribute('aria-pressed', 'true');
+  await inMenu(page, 'later', () => expect(keepSwitch(page, 'later')).toHaveAttribute('aria-pressed', 'true'));
   await settings(page);
   await expect(page.locator('#folder-input')).toHaveValue(FAKE_ROOT_ID);
 });
@@ -194,7 +194,7 @@ test('running out of space points to storage management', async ({ page, site, g
   await manage.click();
   await expect(rowNames(page)).toHaveText(['a']);
   await leaveSettings(page);
-  await keep(page, 'b').click();
+  await toggleKeep(page, 'b');
   await sync(page, /裝置空間不足/);
   await manage.click();
   await expect(page.getByRole('heading', { name: '空間管理' })).toBeInViewport();
@@ -213,7 +213,7 @@ test('sign out revokes, drops the token and keeps notes readable; failures are r
   await synced(page, site);
   await download(page, 'a');
   // 需要授權的工作進行中就登出。
-  await keep(page, 'b').click();
+  await toggleKeep(page, 'b');
   google.fault = ({ kind, id }) => (kind === 'media' && id === 'b-two.html' ? 'hang' : null);
   await syncButton(page).click();
   await expect.poll(() => google.fetched()).toContain('b-two.html');
@@ -276,7 +276,7 @@ test('signing out with cleanup wipes the device and every tab', async ({ context
   onlyNotes(google, 'a', 'b');
   await synced(page, site);
   await download(page, 'a');
-  await keep(page, 'b').click();
+  await toggleKeep(page, 'b');
   const all = google.files;
   google.files = all.filter((file) => file.id !== 'a' && !file.parents.includes('a'));
   google.fault = ({ kind }) => (kind === 'media' ? 'hang' : null);
@@ -284,6 +284,7 @@ test('signing out with cleanup wipes the device and every tab', async ({ context
   await expect.poll(() => google.fetched()).toContain('b-two.html');
   const other = await context.newPage();
   await other.goto(site.url);
+  await goTab(other, '離線');
   await other.locator('#device-entries .entry').click();
   await expect(noteHeading(other)).toHaveText('a 舊');
   await other.evaluate(() => localStorage.setItem('note-data', '1'));
@@ -317,7 +318,7 @@ test('signing out with cleanup wipes the device and every tab', async ({ context
   await setup(page);
   await expect(status(page)).toHaveText('同步完成。');
   await expect(noteState(page, 'b')).toHaveText('未下載');
-  await expect(keep(page, 'b')).toHaveAttribute('aria-pressed', 'false');
+  await inMenu(page, 'b', () => expect(keepSwitch(page, 'b')).toHaveAttribute('aria-pressed', 'false'));
 });
 
 test('a repeated sign in is not revoked, but one finishing after sign out is', async ({ page, site, google }) => {
@@ -341,4 +342,36 @@ test('a repeated sign in is not revoked, but one finishing after sign out is', a
   });
   await expect.poll(() => google.revocations).toEqual([FAKE_TOKEN]);
   await expect(status(page)).not.toHaveText(/同步完成/);
+});
+
+test('a slow write in another tab does not survive the cleanup', async ({ context, page, site, google }) => {
+  onlyNotes(google, 'a');
+  await synced(page, site);
+  await download(page, 'a');
+  const other = await context.newPage();
+  // 另一個分頁的寫入比清除慢：資料庫開啟後 1 秒才繼續。
+  await other.addInitScript(() => {
+    Object.defineProperty(IDBRequest.prototype, 'onsuccess', {
+      set(callback) {
+        const wait = this instanceof IDBOpenDBRequest && window.slowStorage ? 1000 : 0;
+        this.addEventListener('success', (event) => {
+          if (wait) setTimeout(() => callback.call(this, event), wait);
+          else callback.call(this, event);
+        });
+      },
+    });
+  });
+  await other.goto(site.url);
+  await goTab(other, '檔案');
+  await other.getByRole('button', { name: '更多動作：a', exact: true }).click();
+
+  await settings(page);
+  await page.getByRole('checkbox', { name: /同時清除這台裝置上的筆記/ }).check();
+  await signOut(page);
+  await other.evaluate(() => { window.slowStorage = true; });
+  await other.getByRole('button', { name: '離線保留：a', exact: true }).click();
+  await confirm(page, '登出並清除');
+  await expect(signOutStatus(page)).toContainText('本機資料已清除');
+  await other.waitForTimeout(1500); // 慢的寫入此時都已落地
+  expect(await leftovers(page)).toEqual({ records: 0, caches: [], local: 0 });
 });

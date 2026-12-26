@@ -2,10 +2,10 @@
 import {
   test, expect, addNote, back, cacheNames, entryNames, html, noteHeading, noteState, openNote, persistent, row, status,
   synced, syncButton,
+  goTab, inMenu, keepSwitch, openMore, toggleKeep,
 } from './fixtures.js';
 import { entry, FAKE_ROOT_ID } from './server.js';
 
-const keep = (page, name) => page.getByRole('button', { name: `離線保留：${name}`, exact: true });
 const inherited = (page, name, by) => page.getByRole('button', {
   name: `離線保留：${name}（因上層分類「${by}」而保留，不能單獨取消）`, exact: true,
 });
@@ -53,35 +53,43 @@ test('notes and categories are kept by touch targets apart from opening, without
   google.requests.length = 0;
   const signIns = await gisRequests(page);
 
-  await expect(keep(page, '單獨')).toHaveAttribute('aria-pressed', 'false');
-  await keep(page, '單獨').press('Enter'); // 重畫後焦點留在同一顆
-  await expect(keep(page, '單獨')).toHaveAttribute('aria-pressed', 'true');
-  await expect(keep(page, '單獨')).toBeFocused();
+  const more = page.getByRole('button', { name: '更多動作：單獨', exact: true });
+  await more.press('Enter');
+  await expect(keepSwitch(page, '單獨')).toHaveAttribute('aria-pressed', 'false');
+  await keepSwitch(page, '單獨').press('Enter');
+  await expect(more).toBeFocused(); // 重畫後焦點回到同一顆「⋯」
+  await inMenu(page, '單獨', () => expect(keepSwitch(page, '單獨')).toHaveAttribute('aria-pressed', 'true'));
   await expect(message(page)).toContainText('尚未下載的 1 份筆記會在下次同步時下載');
   await expect(page.locator('#library')).toBeVisible();
   await expect(page.locator('#download')).toBeHidden();
 
-  await keep(page, '課程').click(); // 只切換標記，沒有進入分類
-  await expect(page.locator('#location')).toHaveText('目前位置：我的筆記');
-  const boxes = await Promise.all([category(page, '課程'), keep(page, '課程')].map((each) => each.boundingBox()));
-  expect(boxes[0].x + boxes[0].width).toBeLessThan(boxes[1].x);
+  const dots = page.getByRole('button', { name: '更多動作：課程', exact: true });
+  const boxes = await Promise.all([category(page, '課程').locator('.name'), dots].map((each) => each.boundingBox()));
+  expect(boxes[0].x + boxes[0].width).toBeLessThanOrEqual(boxes[1].x);
   expect(Math.min(boxes[1].width, boxes[1].height)).toBeGreaterThanOrEqual(44);
+  await toggleKeep(page, '課程'); // 只切換標記，沒有進入分類
+  await expect(page.locator('#location')).toHaveText('目前位置：我的筆記');
+  await expect(page.locator('#nav [aria-current]')).toHaveText('首頁');
   expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 
   await category(page, '課程').click();
-  await expect(inherited(page, '課內', '課程')).toBeDisabled();
-  await expect(inherited(page, '課內', '課程')).toHaveText('隨上層');
-  await expect(keep(page, '課程')).toHaveAttribute('aria-pressed', 'true'); // 目前分類自己的開關
+  await inMenu(page, '課內', async () => {
+    await expect(inherited(page, '課內', '課程')).toBeDisabled();
+    await expect(inherited(page, '課內', '課程')).toHaveText('隨上層分類保留');
+  });
+  await expect(keepSwitch(page, '課程')).toHaveAttribute('aria-pressed', 'true'); // 目前分類自己的開關
 
   // 根分類：全部保留。
   await up(page).click();
-  await keep(page, '全部筆記').click();
-  await expect(inherited(page, '單獨', '我的筆記')).toBeDisabled();
-  await expect(inherited(page, '課程', '我的筆記')).toBeDisabled();
-  await keep(page, '全部筆記').click();
+  await keepSwitch(page, '全部筆記').click();
+  await inMenu(page, '單獨', () => expect(inherited(page, '單獨', '我的筆記')).toBeDisabled());
+  await inMenu(page, '課程', () => expect(inherited(page, '課程', '我的筆記')).toBeDisabled());
+  await keepSwitch(page, '全部筆記').click();
   await expect(message(page)).toContainText('已下載的筆記仍保留');
-  await expect(keep(page, '單獨')).toHaveAttribute('aria-pressed', 'true'); // 自己的標記還在
-  await expect(keep(page, '單獨')).toBeEnabled();
+  await inMenu(page, '單獨', async () => {
+    await expect(keepSwitch(page, '單獨')).toHaveAttribute('aria-pressed', 'true'); // 自己的標記還在
+    await expect(keepSwitch(page, '單獨')).toBeEnabled();
+  });
 
   expect(google.requests).toEqual([]);
   expect(await gisRequests(page)).toBe(signIns);
@@ -93,7 +101,7 @@ test('sync downloads covered notes, including later additions, and moving in or 
   addNote(google, 'a', '甲', 'sub');
   addNote(google, 'b', '乙');
   await synced(page, site);
-  await keep(page, '課程').click();
+  await toggleKeep(page, '課程');
   google.requests.length = 0;
   await sync(page, '同步完成。已下載 1 份筆記。');
   expect(google.fetched()).toEqual(['a-index.html', 'a-two.html']);
@@ -107,10 +115,10 @@ test('sync downloads covered notes, including later additions, and moving in or 
   await sync(page, '同步完成。已下載 2 份筆記。');
   expect(google.fetched()).toEqual(['b-index.html', 'b-two.html', 'c-index.html', 'c-two.html']);
   await expect(noteState(page, '甲改名')).toHaveText('已下載');
-  await expect(keep(page, '甲改名')).toHaveAttribute('aria-pressed', 'false');
+  await inMenu(page, '甲改名', () => expect(keepSwitch(page, '甲改名')).toHaveAttribute('aria-pressed', 'false'));
 
   // 取消標記不刪除已下載的內容，新筆記也不再下載。
-  await keep(page, '課程').click();
+  await toggleKeep(page, '課程');
   addNote(google, 'd', '丁', 'course');
   google.requests.length = 0;
   await sync(page, '同步完成。');
@@ -123,7 +131,7 @@ test('a mark survives renaming, disappearing and reappearing, and restarting the
   await persistent({ playwright, browserName }, async (launch) => {
     const first = await launch();
     await synced(first, site);
-    await keep(first, 'a').click();
+    await toggleKeep(first, 'a');
     const saved = google.files;
     google.files = [saved[0]];
     await sync(first, '同步完成。'); // 標記的項目暫時不在目錄裡
@@ -134,14 +142,14 @@ test('a mark survives renaming, disappearing and reappearing, and restarting the
     google.files = saved;
     google.change('a', { name: '新名字' });
     await sync(page, '同步完成。已下載 1 份筆記。');
-    await expect(keep(page, '新名字')).toHaveAttribute('aria-pressed', 'true');
+    await inMenu(page, '新名字', () => expect(keepSwitch(page, '新名字')).toHaveAttribute('aria-pressed', 'true'));
   });
 });
 
 test('progress is shown and cancelling keeps finished notes and drops the unfinished one', async ({ page, site, google }) => {
   onlyNotes(google, 'a', 'b', 'c');
   await synced(page, site);
-  await keep(page, '全部筆記').click();
+  await toggleKeep(page, '全部筆記');
   google.fault = ({ kind, id }) => (kind === 'media' && id === 'b-two.html' ? 'hang' : null);
   await syncButton(page).click();
   await expect(progress(page)).toContainText('已完成 1 / 3 份');
@@ -170,7 +178,7 @@ test('cancelling an update keeps the old version; a mark removed mid-sync is not
   await synced(page, site);
   await openNote(page, 'a');
   await back(page);
-  await keep(page, 'b').click();
+  await toggleKeep(page, 'b');
   google.change('a-two.html', { content: html('新') });
   google.fault = ({ kind, id }) => (kind === 'media' && id === 'a-two.html' ? 'hang' : null);
   google.requests.length = 0;
@@ -193,7 +201,7 @@ test('cancelling an update keeps the old version; a mark removed mid-sync is not
   google.requests.length = 0;
   await syncButton(page).click();
   await expect.poll(() => google.fetched()).toContain('a-two.html');
-  await keep(page, 'b').click(); // 還沒輪到它
+  await toggleKeep(page, 'b'); // 還沒輪到它
   held.release();
   await expect(status(page)).toHaveText('同步完成。已更新 1 份筆記。');
   await expect(noteState(page, 'b')).toHaveText('未下載');
@@ -202,7 +210,7 @@ test('cancelling an update keeps the old version; a mark removed mid-sync is not
 test('failures are listed with reasons and only they are retried; a later single success clears the count', async ({ page, site, google }) => {
   onlyNotes(google, 'a', 'b', 'c');
   await synced(page, site);
-  await keep(page, '全部筆記').click();
+  await toggleKeep(page, '全部筆記');
   google.fault = ({ kind, id }) => (kind === 'media' && (id === 'b-two.html' || id === 'c-two.html') ? 404 : null);
   await sync(page, '目錄已更新，但有 2 份筆記沒有下載或更新成功。已下載 1 份筆記。');
   await expect(failures(page)).toHaveText([/^b：雲端找不到/, /^c：雲端找不到/]);
@@ -244,7 +252,7 @@ test('a full device stops new downloads but still finishes updates that need no 
   await synced(page, site);
   await openNote(page, 'a');
   await back(page);
-  await keep(page, '全部筆記').click();
+  await toggleKeep(page, '全部筆記');
   await page.evaluate(() => { window.deviceFull = true; });
   google.requests.length = 0;
   await sync(page, /^裝置空間不足，已停止下載新筆記，有 3 份筆記沒有完成。/);
@@ -261,7 +269,7 @@ test('a full device stops new downloads but still finishes updates that need no 
 test('401 pauses a batch download and reauthorizing continues without refetching; pausing can be cancelled', async ({ page, site, google }) => {
   onlyNotes(google, 'a', 'b');
   await synced(page, site);
-  await keep(page, '全部筆記').click();
+  await toggleKeep(page, '全部筆記');
   google.fault = ({ kind, id }) => (kind === 'media' && id === 'b-two.html' ? 401 : null);
   const held = gate();
   google.delay = ({ kind, id }) => (kind === 'media' && id === 'b-two.html' ? held.promise : null);
@@ -297,7 +305,7 @@ for (const first of ['sync', 'tap']) {
   test(`a note downloading in ${first === 'sync' ? 'the sync' : 'the foreground'} is not downloaded twice by the other`, async ({ page, site, google }) => {
     onlyNotes(google, 'a');
     await synced(page, site);
-    await keep(page, 'a').click();
+    await toggleKeep(page, 'a');
     const held = gate();
     google.delay = ({ kind }) => (kind === 'media' ? held.promise : null);
     google.requests.length = 0;
@@ -328,10 +336,13 @@ test('another tab sees marks and downloads', async ({ context, page, site, googl
   const other = await context.newPage();
   await other.goto(site.url);
   await expect(entryNames(other)).toHaveText(['a']);
-  await keep(page, 'a').click();
-  await expect(keep(other, 'a')).toHaveAttribute('aria-pressed', 'true');
-  await keep(other, '全部筆記').click();
-  await expect(inherited(page, 'a', '我的筆記')).toBeDisabled();
+  await toggleKeep(page, 'a');
+  await openMore(other, 'a');
+  await expect(keepSwitch(other, 'a')).toHaveAttribute('aria-pressed', 'true');
+  await other.getByRole('button', { name: '關閉', exact: true }).click();
+  await toggleKeep(other, '全部筆記');
+  await goTab(other, '首頁');
+  await inMenu(page, 'a', () => expect(inherited(page, 'a', '我的筆記')).toBeDisabled());
   await sync(page, '同步完成。已下載 1 份筆記。');
   await expect(noteState(other, 'a')).toHaveText('已下載');
 });
