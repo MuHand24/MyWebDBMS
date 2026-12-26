@@ -208,9 +208,26 @@
     <div class="choices">
       <button id="menu-favorite" type="button"></button>
       <button id="menu-keep" class="keep" type="button"></button>
+      <button id="menu-export" type="button">匯出</button>
       <button id="menu-redownload" type="button">重新下載全部檔案</button>
       <button id="menu-delete" type="button">刪除本機副本</button>
       <button id="menu-close" type="button">關閉</button>
+    </div>
+  </dialog>
+
+  <dialog id="export" aria-labelledby="export-title">
+    <h2 id="export-title">匯出筆記</h2>
+    <p id="export-name"></p>
+    <p id="export-size"></p>
+    <p id="export-warning" hidden>匯出後的檔案不受 App 保護：拿到檔案的人或 App 都能讀取內容。</p>
+    <p id="export-renamed" hidden></p>
+    <p id="export-status" role="status"></p>
+    <p id="export-progress"></p>
+    <progress id="export-bar" aria-label="匯出進度" hidden></progress>
+    <div class="choices">
+      <button id="export-share" class="primary" type="button" hidden>分享</button>
+      <button id="export-download" class="primary" type="button" hidden>下載檔案</button>
+      <button id="export-close" type="button">關閉</button>
     </div>
   </dialog>
 

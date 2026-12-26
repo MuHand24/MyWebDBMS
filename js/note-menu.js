@@ -8,7 +8,7 @@ const menu = element('menu');
 
 let target = null; // { id, title, where, by, downloaded, reading }
 let opener = null; // 開啟選單的按鈕，清單重畫後用它找回焦點
-let actions = { redownload: () => {}, remove: () => {}, keep: () => {}, favorite: () => {} };
+let actions = { export: () => {}, redownload: () => {}, remove: () => {}, keep: () => {}, favorite: () => {} };
 
 export function setupNoteMenu(handlers) {
   actions = handlers;
@@ -51,6 +51,8 @@ export function openMenu(next) {
       toggle();
     };
   }
+  // 未下載的也列出，點了說明要先下載。
+  element('menu-export').hidden = Boolean(target.category);
   // 雲端已移除的沒有東西可以重抓；閱讀中不刪除開著的副本。
   element('menu-redownload').hidden = !target.downloaded || target.where === 'removed';
   element('menu-delete').hidden = !target.downloaded || Boolean(target.reading);
@@ -73,6 +75,10 @@ element('menu-favorite').addEventListener('click', () => {
   actions.favorite(id, !favorites().has(id), title);
 });
 element('menu-close').addEventListener('click', () => menu.close());
+element('menu-export').addEventListener('click', () => {
+  menu.close();
+  actions.export(target);
+});
 element('menu-redownload').addEventListener('click', () => {
   menu.close();
   actions.redownload(target); // 在點擊事件內，需要時才能開啟登入

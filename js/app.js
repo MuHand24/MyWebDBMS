@@ -8,6 +8,7 @@ import { RootError, scanCatalog } from './catalog.js';
 import { config } from './config.js';
 import { ask } from './confirm.js';
 import { revision } from './download.js';
+import { checkExport, closeExport, openExport } from './export.js';
 import { favorites, setFavorite } from './favorite.js';
 import { parseFolderInput } from './folder-input.js';
 import {
@@ -630,6 +631,7 @@ async function signOut() {
   showSignOut('正在登出…');
   const revoking = revoke(dropToken());
   if (clear) {
+    closeExport();
     suspendPreviews();
     suspendIndex();
   }
@@ -672,6 +674,7 @@ onTabRequest(async ({ type, clear }) => {
     closeReader();
     element('menu').close();
     element('confirm').close();
+    closeExport();
     await writesSettled(); // 回覆之後才會開始清除
     forgetEverything();
     resumePreviews();
@@ -758,6 +761,7 @@ element('update-later').addEventListener('click', () => element('update').classL
 setupIndex(records, refreshContent);
 setupDownloads({
   onChange: () => {
+    checkExport(records);
     updateIndex();
     refreshBrowse();
     showFavorite();
@@ -779,6 +783,7 @@ setupDownloads({
 });
 setupNoteMenu({
   favorite: toggleFavorite,
+  export: openExport,
   keep: async (id, on, name) => {
     await toggleKeep(id, on, name);
     // 閱讀中看不到清單側的訊息，在工具列下方再說一次。
